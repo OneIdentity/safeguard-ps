@@ -96,6 +96,56 @@ function Resolve-AssetPartitionIdFromSafeguardSession
     $AssetPartitionId
 }
 
+function Resolve-SafeguardAssetPartitionOwners
+{
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [object[]]$UserList,
+        [object[]]$GroupList
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:SeenIds = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($local:List in ([ordered]@{ UserList = $UserList; GroupList = $GroupList }).GetEnumerator())
+    {
+        foreach ($local:Principal in $local:List.Value)
+        {
+            # A falsey group lookup would enumerate all groups instead of resolving one.
+            if (-not $local:Principal -or $local:Principal -is [bool] -or [string]::IsNullOrWhiteSpace([string]$local:Principal))
+            {
+                throw "-$($local:List.Key) entries must identify an owner by ID or name."
+            }
+
+            if ($local:List.Key -eq "UserList")
+            {
+                $local:Owner = Get-SafeguardUser -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                    -UserToGet $local:Principal -Fields Id
+            }
+            else
+            {
+                $local:Owner = Get-SafeguardUserGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                    -GroupToGet $local:Principal -Fields Id
+            }
+
+            $local:OwnerId = $local:Owner.Id -as [int]
+            if (-not $local:OwnerId)
+            {
+                throw "-$($local:List.Key) entry '$local:Principal' did not resolve to a single owner ID."
+            }
+            if ($local:SeenIds.Add($local:OwnerId))
+            {
+                @{ Id = $local:OwnerId }
+            }
+        }
+    }
+}
+
 
 <#
 .SYNOPSIS
@@ -505,7 +555,9 @@ Add owners to an asset partition in Safeguard via the Web API.
 .DESCRIPTION
 Asset partitions are an administrative container for Safeguard assets. Asset
 partitions may be given owners who can manage only the assets within that
-asset partition. This cmdlet adds users to the list of owners of an asset partition.
+asset partition. This cmdlet adds users and user groups without replacing existing
+owners. Groups are added as owners, not expanded into their members. Specify
+UserList, GroupList, or both. Each supplied list must be nonempty.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -520,7 +572,11 @@ Ignore verification of Safeguard appliance SSL certificate.
 An integer containing the ID of the asset partition to edit or a string containing the name.
 
 .PARAMETER UserList
-A list strings containing the names of the owners to add to the asset partition.
+User IDs, login names, or display names. Use 'provider\user' to restrict a name
+lookup to a particular identity provider.
+
+.PARAMETER GroupList
+User group IDs or exact group names. Specify this parameter by name.
 
 .INPUTS
 None.
@@ -533,6 +589,12 @@ Add-SafeguardAssetPartitionOwner -UserList "local\Dave","example.com\user1"
 
 .EXAMPLE
 Add-SafeguardAssetPartitionOwner "Unix Servers" "local\Dave","example.com\user1"
+
+.EXAMPLE
+Add-SafeguardAssetPartitionOwner "Unix Servers" -GroupList "Unix Admins"
+
+.EXAMPLE
+Add-SafeguardAssetPartitionOwner "Unix Servers" -UserList "local\Dave" -GroupList 123,"Unix Admins"
 #>
 function Add-SafeguardAssetPartitionOwner
 {
@@ -546,12 +608,21 @@ function Add-SafeguardAssetPartitionOwner
         [switch]$Insecure,
         [Parameter(Mandatory=$false,Position=0)]
         [object]$AssetPartitionToEdit,
-        [Parameter(Mandatory=$true, Position=1)]
-        [object[]]$UserList
+        [Parameter(Mandatory=$false,Position=1)]
+        [ValidateNotNullOrEmpty()]
+        [object[]]$UserList,
+        [Parameter(Mandatory=$false)]
+        [ValidateNotNullOrEmpty()]
+        [object[]]$GroupList
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    if ($null -eq $UserList -and $null -eq $GroupList)
+    {
+        throw "Specify at least one owner using -UserList or -GroupList."
+    }
 
     $local:PartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
                                    -AssetPartition $AssetPartitionToEdit)
@@ -562,14 +633,9 @@ function Add-SafeguardAssetPartitionOwner
                                        -AssetPartition $AssetPartitionToEdit)
     }
 
-    [object[]]$local:Users = $null
-    foreach ($local:User in $UserList)
-    {
-        $local:ResolvedUser = (Get-SafeguardUser -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -UserToGet $local:User -Fields Id,Name,PrimaryAuthenticationProvider.Id)
-        $local:Users += $($local:ResolvedUser)
-    }
-
-    Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure core POST "AssetPartitions/$($local:PartitionId)/ManagedBy/Add" -Body $local:Users
+    $local:Owners = @(Resolve-SafeguardAssetPartitionOwners -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
+        -UserList $UserList -GroupList $GroupList)
+    Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure core POST "AssetPartitions/$($local:PartitionId)/ManagedBy/Add" -Body $local:Owners
 }
 
 <#
@@ -579,7 +645,9 @@ Remove owners from an asset partition in Safeguard via the Web API.
 .DESCRIPTION
 Asset partitions are an administrative container for Safeguard assets. Asset
 partitions may be given owners who can manage only the assets within that
-asset partition. This cmdlet removes users from the list of owners of an asset partition.
+asset partition. This cmdlet removes only the specified user and group owners.
+Removing a group does not remove its members as individual owners. Specify
+UserList, GroupList, or both. Each supplied list must be nonempty.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -594,7 +662,11 @@ Ignore verification of Safeguard appliance SSL certificate.
 An integer containing the ID of the asset partition to edit or a string containing the name.
 
 .PARAMETER UserList
-A list strings containing the names of the owners to remove from the asset partition.
+User IDs, login names, or display names. Use 'provider\user' to restrict a name
+lookup to a particular identity provider.
+
+.PARAMETER GroupList
+User group IDs or exact group names. Specify this parameter by name.
 
 .INPUTS
 None.
@@ -607,6 +679,12 @@ Remove-SafeguardAssetPartitionOwner -UserList "local\Dave","example.com\user1"
 
 .EXAMPLE
 Remove-SafeguardAssetPartitionOwner "Unix Servers" "local\Dave","example.com\user1"
+
+.EXAMPLE
+Remove-SafeguardAssetPartitionOwner "Unix Servers" -GroupList "Unix Admins"
+
+.EXAMPLE
+Remove-SafeguardAssetPartitionOwner "Unix Servers" -UserList "local\Dave" -GroupList 123,"Unix Admins"
 #>
 function Remove-SafeguardAssetPartitionOwner
 {
@@ -620,12 +698,21 @@ function Remove-SafeguardAssetPartitionOwner
         [switch]$Insecure,
         [Parameter(Mandatory=$false,Position=0)]
         [object]$AssetPartitionToEdit,
-        [Parameter(Mandatory=$true, Position=1)]
-        [object[]]$UserList
+        [Parameter(Mandatory=$false,Position=1)]
+        [ValidateNotNullOrEmpty()]
+        [object[]]$UserList,
+        [Parameter(Mandatory=$false)]
+        [ValidateNotNullOrEmpty()]
+        [object[]]$GroupList
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    if ($null -eq $UserList -and $null -eq $GroupList)
+    {
+        throw "Specify at least one owner using -UserList or -GroupList."
+    }
 
     $local:PartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
                                    -AssetPartition $AssetPartitionToEdit)
@@ -636,14 +723,9 @@ function Remove-SafeguardAssetPartitionOwner
                                        -AssetPartition $AssetPartitionToEdit)
     }
 
-    [object[]]$local:Users = $null
-    foreach ($local:User in $UserList)
-    {
-        $local:ResolvedUser = (Get-SafeguardUser -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -UserToGet $local:User -Fields Id,Name,PrimaryAuthenticationProvider.Id)
-        $local:Users += $($local:ResolvedUser)
-    }
-
-    Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure core POST "AssetPartitions/$($local:PartitionId)/ManagedBy/Remove" -Body $local:Users
+    $local:Owners = @(Resolve-SafeguardAssetPartitionOwners -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
+        -UserList $UserList -GroupList $GroupList)
+    Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure core POST "AssetPartitions/$($local:PartitionId)/ManagedBy/Remove" -Body $local:Owners
 }
 
 <#

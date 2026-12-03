@@ -659,6 +659,17 @@ Aliases are shown in parentheses where available.
 - `Exit-SafeguardAssetPartition`
 - `Get-SafeguardCurrentAssetPartition`
 
+Add or remove partition owners by user ID or name (`-UserList`) and by user
+group ID or name (`-GroupList`). Supply one or both lists; neither can be empty
+when supplied. Groups remain group owners, and owners not named in the command
+are unchanged. You can still pass the user list as the second positional argument.
+
+```powershell
+Add-SafeguardAssetPartitionOwner "Unix Servers" "local\Dave"
+Add-SafeguardAssetPartitionOwner "Unix Servers" -GroupList "Unix Admins"
+Remove-SafeguardAssetPartitionOwner "Unix Servers" -UserList "local\Dave" -GroupList "Unix Admins"
+```
+
 ### Assets
 
 - `Get-SafeguardAsset`
