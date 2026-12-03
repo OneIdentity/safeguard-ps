@@ -652,13 +652,16 @@ Ignore verification of Safeguard appliance SSL certificate.
 Name of the user group to edit.
 
 .PARAMETER Description
-A string containing the new description for the user group.
+A string containing the new description for the user group.  When omitted, the current description
+is preserved.  Specify an empty string ('') to clear the description.
 
 .PARAMETER AdminRoles
 An array of strings containing the permissions (admin roles) to assign to the members of this directory
 group.  You may also specify 'All' to grant all permissions. Other permissions are: 'GlobalAdmin',
 'ApplicationAuditor', 'SystemAuditor', 'Auditor', 'AssetAdmin', 'ApplianceAdmin', 'PolicyAdmin', 'UserAdmin',
-'HelpdeskAdmin', 'OperationsAdmin'.
+'HelpdeskAdmin', 'OperationsAdmin'.  When omitted, the current admin roles are preserved.  Specify an empty
+array (@()) to clear the admin roles.  Clearing admin roles changes the group setting only; it does not
+trigger a directory synchronization.
 
 .PARAMETER Operation
 String of type of operation to be perfomed on the user group. 'Add' to add users to the user group
@@ -711,6 +714,12 @@ Sync-SafeguardUserGroupAuthenticationProvider "Web Server Admins"
 
 .EXAMPLE
 Edit-SafeguardUserGroup "Web Server Admins" -ResetPrimaryAuthenticationProvider
+
+.EXAMPLE
+Edit-SafeguardUserGroup "Web Server Admins" -Description ''
+
+.EXAMPLE
+Edit-SafeguardUserGroup "Web Server Admins" -AdminRoles @()
 #>
 function Edit-SafeguardUserGroup
 {
@@ -764,8 +773,8 @@ function Edit-SafeguardUserGroup
         if ($PsCmdlet.ParameterSetName -eq "Attributes")
         {
             $local:Group = (Get-SafeguardGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure User $GroupToEdit)
-            if ($Description) { $local:Group.Description = $Description }
-            if ($AdminRoles)
+            if ($PSBoundParameters.ContainsKey("Description")) { $local:Group.Description = $Description }
+            if ($PSBoundParameters.ContainsKey("AdminRoles"))
             {
                 if ($AdminRoles -contains "All")
                 {
@@ -2154,7 +2163,8 @@ Ignore verification of Safeguard appliance SSL certificate.
 Name of the dynamic account group to edit.
 
 .PARAMETER Description
-A string containing the description for a new group specific to Safeguard.
+A string containing the description for the group.  When omitted, the current description is
+preserved.  Specify an empty string ('') to clear the description.
 
 .PARAMETER GroupingRule
 A string containing the rule with the conditions for matching accounts.
@@ -2167,6 +2177,9 @@ JSON response from Safeguard Web API.
 
 .EXAMPLE
 Edit-SafeguardDynamicAccountGroup "B_OracleServerRoots" "([Platform startswith 'Oracle'] and [Tag eq 'Site B'])"
+
+.EXAMPLE
+Edit-SafeguardDynamicAccountGroup "B_OracleServerRoots" -Description ''
 #>
 function Edit-SafeguardDynamicAccountGroup
 {
@@ -2222,7 +2235,7 @@ function Edit-SafeguardDynamicAccountGroup
             throw "$($local:Group.Name) is not a dynamic account group"
         }
 
-        if ($Description) { $local:Group.Description = $Description }
+        if ($PSBoundParameters.ContainsKey("Description")) { $local:Group.Description = $Description }
         if ($GroupingRule)
         {
             $local:Group.GroupingRule = (Convert-StringToRule $GroupingRule "account")
@@ -2453,7 +2466,8 @@ Ignore verification of Safeguard appliance SSL certificate.
 Name of the dynamic asset group to edit.
 
 .PARAMETER Description
-A string containing the description for a new group specific to Safeguard.
+A string containing the description for the group.  When omitted, the current description is
+preserved.  Specify an empty string ('') to clear the description.
 
 .PARAMETER GroupingRule
 A string containing the rule with the conditions for matching assets.
@@ -2466,6 +2480,9 @@ JSON response from Safeguard Web API.
 
 .EXAMPLE
 Edit-SafeguardDynamicAssetGroup "LinuxMachines" "([Tag eq 'Linux'])"
+
+.EXAMPLE
+Edit-SafeguardDynamicAssetGroup "LinuxMachines" -Description ''
 #>
 function Edit-SafeguardDynamicAssetGroup
 {
@@ -2521,7 +2538,7 @@ function Edit-SafeguardDynamicAssetGroup
             throw "$($local:Group.Name) is not a dynamic asset group"
         }
 
-        if ($Description) { $local:Group.Description = $Description }
+        if ($PSBoundParameters.ContainsKey("Description")) { $local:Group.Description = $Description }
         if ($GroupingRule)
         {
             $local:Group.AssetGroupingRule = (Convert-StringToRule $GroupingRule "asset")

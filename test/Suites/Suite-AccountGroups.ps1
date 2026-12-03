@@ -164,6 +164,28 @@
             $readback.Description -eq "Pipeline dynamic AcctG edit"
         }
 
+        # --- Edit-SafeguardDynamicAccountGroup -Description omitted / populated / empty ---
+        Test-SgPsAssert "Edit-SafeguardDynamicAccountGroup omitted Description is preserved" {
+            $prefix = $Context.TestPrefix
+            $null = Edit-SafeguardDynamicAccountGroup -Insecure $Context.SuiteData["DynGroupId"] "([Name startswith '${prefix}'])"
+            $readback = Get-SafeguardDynamicAccountGroup -Insecure $Context.SuiteData["DynGroupId"]
+            $Context.SuiteData["DynRule"] = $readback.GroupingRule
+            $readback.Description -eq "Pipeline dynamic AcctG edit" -and $readback.GroupingRule -match "startswith"
+        }
+        Test-SgPsAssert "Edit-SafeguardDynamicAccountGroup populated Description is set" {
+            $edited = Edit-SafeguardDynamicAccountGroup -Insecure $Context.SuiteData["DynGroupId"] -Description "Populated dyn AcctG"
+            $readback = Get-SafeguardDynamicAccountGroup -Insecure $Context.SuiteData["DynGroupId"]
+            $edited.Description -eq "Populated dyn AcctG" -and $readback.Description -eq "Populated dyn AcctG" -and
+                $readback.GroupingRule -eq $Context.SuiteData["DynRule"]
+        }
+        Test-SgPsAssert "Edit-SafeguardDynamicAccountGroup empty Description clears it" {
+            $edited = Edit-SafeguardDynamicAccountGroup -Insecure $Context.SuiteData["DynGroupId"] -Description ''
+            $readback = Get-SafeguardDynamicAccountGroup -Insecure $Context.SuiteData["DynGroupId"]
+            [string]::IsNullOrEmpty($edited.Description) -and [string]::IsNullOrEmpty($readback.Description) -and
+                $readback.Name -eq "$($Context.TestPrefix)_DynAcctG" -and $readback.IsDynamic -and
+                $readback.GroupingRule -eq $Context.SuiteData["DynRule"]
+        }
+
         # --- New-SafeguardAccountGroup (second, for remove test) ---
         Test-SgPsAssert "New-SafeguardAccountGroup second group" {
             $group2 = New-SafeguardAccountGroup -Insecure $testGroup2

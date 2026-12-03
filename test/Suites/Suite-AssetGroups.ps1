@@ -146,6 +146,28 @@
             $readback.Description -eq "Pipeline dynamic AG edit"
         }
 
+        # --- Edit-SafeguardDynamicAssetGroup -Description omitted / populated / empty ---
+        Test-SgPsAssert "Edit-SafeguardDynamicAssetGroup omitted Description is preserved" {
+            $prefix = $Context.TestPrefix
+            $null = Edit-SafeguardDynamicAssetGroup -Insecure $Context.SuiteData["DynGroupId"] "([Name startswith '${prefix}'])"
+            $readback = Get-SafeguardDynamicAssetGroup -Insecure $Context.SuiteData["DynGroupId"]
+            $Context.SuiteData["DynRule"] = $readback.AssetGroupingRule
+            $readback.Description -eq "Pipeline dynamic AG edit" -and $readback.AssetGroupingRule -match "startswith"
+        }
+        Test-SgPsAssert "Edit-SafeguardDynamicAssetGroup populated Description is set" {
+            $edited = Edit-SafeguardDynamicAssetGroup -Insecure $Context.SuiteData["DynGroupId"] -Description "Populated dyn AG"
+            $readback = Get-SafeguardDynamicAssetGroup -Insecure $Context.SuiteData["DynGroupId"]
+            $edited.Description -eq "Populated dyn AG" -and $readback.Description -eq "Populated dyn AG" -and
+                $readback.AssetGroupingRule -eq $Context.SuiteData["DynRule"]
+        }
+        Test-SgPsAssert "Edit-SafeguardDynamicAssetGroup empty Description clears it" {
+            $edited = Edit-SafeguardDynamicAssetGroup -Insecure $Context.SuiteData["DynGroupId"] -Description ''
+            $readback = Get-SafeguardDynamicAssetGroup -Insecure $Context.SuiteData["DynGroupId"]
+            [string]::IsNullOrEmpty($edited.Description) -and [string]::IsNullOrEmpty($readback.Description) -and
+                $readback.Name -eq "$($Context.TestPrefix)_DynAG" -and $readback.IsDynamic -and
+                $readback.AssetGroupingRule -eq $Context.SuiteData["DynRule"]
+        }
+
         # --- New-SafeguardAssetGroup (second, for remove test) ---
         Test-SgPsAssert "New-SafeguardAssetGroup second group" {
             $group2 = New-SafeguardAssetGroup -Insecure $testGroup2
