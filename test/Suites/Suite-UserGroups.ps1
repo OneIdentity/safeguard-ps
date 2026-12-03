@@ -110,6 +110,42 @@
             $list.Count -ge 1 -and ($list | Where-Object { $_.Id -eq $Context.SuiteData["UserId"] })
         }
 
+        # --- Edit-SafeguardUserGroup omitted / populated / empty Description and AdminRoles ---
+        Test-SgPsAssert "Edit-SafeguardUserGroup populated AdminRoles are set" {
+            $edited = Edit-SafeguardUserGroup -Insecure $Context.SuiteData["GroupId"] -AdminRoles "Auditor"
+            $readback = Get-SafeguardUserGroup -Insecure $Context.SuiteData["GroupId"]
+            ($edited.DirectoryGroupSyncProperties.AdminRoles -contains "Auditor") -and
+                ($readback.DirectoryGroupSyncProperties.AdminRoles -contains "Auditor") -and
+                $readback.Description -eq "Pipeline edit"
+        }
+        Test-SgPsAssert "Edit-SafeguardUserGroup omitted AdminRoles are preserved" {
+            $null = Edit-SafeguardUserGroup -Insecure $Context.SuiteData["GroupId"] -Description "Roles kept"
+            $readback = Get-SafeguardUserGroup -Insecure $Context.SuiteData["GroupId"]
+            $readback.Description -eq "Roles kept" -and
+                ($readback.DirectoryGroupSyncProperties.AdminRoles -contains "Auditor")
+        }
+        Test-SgPsAssert "Edit-SafeguardUserGroup empty AdminRoles clears them" {
+            $edited = Edit-SafeguardUserGroup -Insecure $Context.SuiteData["GroupId"] -AdminRoles @()
+            $readback = Get-SafeguardUserGroup -Insecure $Context.SuiteData["GroupId"]
+            @($edited.DirectoryGroupSyncProperties.AdminRoles).Count -eq 0 -and
+                @($readback.DirectoryGroupSyncProperties.AdminRoles).Count -eq 0 -and
+                $readback.Description -eq "Roles kept"
+        }
+        Test-SgPsAssert "Edit-SafeguardUserGroup empty Description clears it" {
+            $edited = Edit-SafeguardUserGroup -Insecure $Context.SuiteData["GroupId"] -Description ''
+            $readback = Get-SafeguardUserGroup -Insecure $Context.SuiteData["GroupId"]
+            [string]::IsNullOrEmpty($edited.Description) -and [string]::IsNullOrEmpty($readback.Description) -and
+                $readback.Name -eq $testGroup
+        }
+        Test-SgPsAssert "Edit-SafeguardUserGroup clearing values preserves membership" {
+            $list = @(Get-SafeguardUserGroupMember -Insecure $testGroup)
+            [bool]($list | Where-Object { $_.Id -eq $Context.SuiteData["UserId"] })
+        }
+        Test-SgPsAssert "Edit-SafeguardUserGroup restores description" {
+            $edited = Edit-SafeguardUserGroup -Insecure $Context.SuiteData["GroupId"] -Description "Pipeline edit"
+            $edited.Description -eq "Pipeline edit"
+        }
+
         # --- Remove-SafeguardUserGroupMember ---
         Test-SgPsAssert "Remove-SafeguardUserGroupMember removes a member" {
             Remove-SafeguardUserGroupMember -Insecure $testGroup -UserList $Context.SuiteData["TestUser"]
@@ -183,6 +219,7 @@
             "Edit PrimaryAuthenticationProvider by provider object",
             "Edit LinkDirectoryAccounts and PrimaryAuthenticationProvider",
             "Edit directory group via pipeline preserves sync options",
+            "Edit empty AdminRoles clears directory group roles and preserves sync options",
             "Invalid authentication provider is rejected",
             "Invalid authentication provider ID is rejected",
             "New-SafeguardUserGroup with invalid provider is rejected",
@@ -285,7 +322,7 @@
         }
 
         if (-not $fedId) {
-            $fedNames = $directoryNames[2..10]
+            $fedNames = $directoryNames[2..11]
             foreach ($n in $fedNames) { Test-SgPsSkip $n "Could not create a test External Federation provider" }
         }
         else {
@@ -343,6 +380,11 @@
                 $sync = & $getSync
                 $edited.DirectoryGroupSyncProperties.LinkDirectoryAccounts -eq $false -and
                     $sync.LinkDirectoryAccounts -eq $false -and $sync.PrimaryAuthenticationProviderId -eq $fedId -and $sync.AdminRoles -contains "PolicyAdmin"
+            }
+            Test-SgPsAssert "Edit empty AdminRoles clears directory group roles and preserves sync options" {
+                $null = Edit-SafeguardUserGroup -Insecure $Context.SuiteData["DirGroupId"] -AdminRoles @()
+                $sync = & $getSync
+                @($sync.AdminRoles).Count -eq 0 -and $sync.LinkDirectoryAccounts -eq $false -and $sync.PrimaryAuthenticationProviderId -eq $fedId
             }
         }
 
