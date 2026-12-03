@@ -169,6 +169,184 @@ function Resolve-SafeguardDirectoryAccountId
         $Account
     }
 }
+# Returns the persisted IsDirectory classification of an asset; throws when it cannot be determined
+function Test-SafeguardDirectoryParentAsset
+{
+    [CmdletBinding()]
+    [OutputType([bool])]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true,Position=0)]
+        [int]$AssetId,
+        [Parameter(Mandatory=$false)]
+        [hashtable]$Cache,
+        [Parameter(Mandatory=$false)]
+        [switch]$Assert
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    if ($null -ne $Cache -and $Cache.ContainsKey($AssetId))
+    {
+        $local:Parent = $Cache[$AssetId]
+    }
+    else
+    {
+        $local:Parent = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Assets/$AssetId" `
+                             -Parameters @{ fields = "Id,Name,IsDirectory" })
+        if (-not $local:Parent)
+        {
+            throw "Unable to read parent asset (Id=$AssetId) to determine directory classification"
+        }
+        if (-not ($local:Parent.PSObject.Properties.Name -contains "IsDirectory") -or $null -eq $local:Parent.IsDirectory)
+        {
+            throw "Directory classification is unavailable for parent asset '$($local:Parent.Name)' (Id=$AssetId)"
+        }
+        if ($null -ne $Cache) { $Cache[$AssetId] = $local:Parent }
+    }
+
+    $local:IsDirectory = ($local:Parent.IsDirectory -eq $true)
+    if ($Assert -and -not $local:IsDirectory)
+    {
+        throw "Asset '$($local:Parent.Name)' (Id=$AssetId) is not a directory; use the asset account cmdlets for accounts on non-directory assets"
+    }
+    $local:IsDirectory
+}
+# Resolves a targeted directory account and validates its persisted parent asset is a directory
+function Resolve-SafeguardDirectoryAccountTarget
+{
+    [CmdletBinding()]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$false)]
+        [object]$Directory,
+        [Parameter(Mandatory=$true,Position=0)]
+        [object]$Account
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    Import-Module -Name "$PSScriptRoot\assets.psm1" -Scope Local
+    $local:DirectoryId = $null
+    if ($PSBoundParameters.ContainsKey("Directory"))
+    {
+        $local:DirectoryId = (Resolve-SafeguardAssetId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $Directory)
+        $null = (Test-SafeguardDirectoryParentAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:DirectoryId -Assert)
+        $local:AccountId = (Resolve-SafeguardAssetAccountId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                                -AssetId $local:DirectoryId $Account)
+    }
+    else
+    {
+        $local:AccountId = (Resolve-SafeguardAssetAccountId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $Account)
+    }
+
+    $local:Persisted = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "AssetAccounts/$($local:AccountId)" `
+                            -Parameters @{ fields = "Id,Name,Asset.Id" })
+    $local:ParentId = $null
+    if ($local:Persisted -and $local:Persisted.Asset) { $local:ParentId = ($local:Persisted.Asset.Id -as [int]) }
+    if (-not $local:ParentId)
+    {
+        throw "Unable to determine the parent asset of account (Id=$($local:AccountId))"
+    }
+    if ($null -ne $local:DirectoryId -and $local:ParentId -ne [int]$local:DirectoryId)
+    {
+        throw "Account '$($local:Persisted.Name)' (Id=$($local:AccountId)) does not belong to directory (Id=$($local:DirectoryId))"
+    }
+    $null = (Test-SafeguardDirectoryParentAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:ParentId -Assert)
+
+    New-Object PSObject -Property ([ordered]@{ AccountId = [int]$local:AccountId; DirectoryId = $local:DirectoryId; ParentId = $local:ParentId })
+}
+# Filters account results to those whose persisted parent asset is a directory, preserving the requested projection
+function Select-SafeguardDirectoryParentAccount
+{
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$false)]
+        [object[]]$Accounts,
+        [Parameter(Mandatory=$false)]
+        [string]$StripField
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Cache = @{}
+    $local:Results = @()
+    foreach ($local:Account in @($Accounts))
+    {
+        if ($null -eq $local:Account) { continue }
+        $local:ParentId = $null
+        if ($local:Account.Asset) { $local:ParentId = ($local:Account.Asset.Id -as [int]) }
+        if (-not $local:ParentId)
+        {
+            throw "Unable to determine the parent asset of account '$($local:Account.Name)' (Id=$($local:Account.Id))"
+        }
+        if (Test-SafeguardDirectoryParentAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:ParentId -Cache $local:Cache)
+        {
+            if ($StripField -eq "Asset")
+            {
+                $local:Account.PSObject.Properties.Remove("Asset")
+            }
+            elseif ($StripField -eq "Asset.Id")
+            {
+                $local:Account.Asset.PSObject.Properties.Remove("Id")
+            }
+            $local:Results += $local:Account
+        }
+    }
+    $local:Results
+}
+# Adds Asset.Id to a field projection when needed and reports what must be removed afterward
+function Get-SafeguardDirectoryAccountProjection
+{
+    [CmdletBinding()]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string[]]$Fields
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:StripField = $null
+    if ($Fields)
+    {
+        # Fields may arrive as a single comma-separated string or as an array
+        $local:Requested = @($Fields | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if (-not ($local:Requested | Where-Object { $_ -ieq "Asset" -or $_ -ieq "Asset.Id" }))
+        {
+            if ($local:Requested | Where-Object { $_ -ilike "Asset.*" })
+            {
+                $local:StripField = "Asset.Id"
+            }
+            else
+            {
+                $local:StripField = "Asset"
+            }
+            $Fields = @($local:Requested) + "Asset.Id"
+        }
+    }
+    New-Object PSObject -Property ([ordered]@{ Fields = $Fields; StripField = $local:StripField })
+}
 
 <#
 .SYNOPSIS
@@ -1396,6 +1574,12 @@ Get accounts on directories managed by Safeguard.  Accounts passwords can be man
 and Safeguard can be configured to check and change those passwords.  Policy can
 be created to allow access to passwords and sessions based on those passwords.
 
+This is a legacy compatibility wrapper over Get-SafeguardAssetAccount that only operates on accounts
+whose parent asset is classified as a directory.  Only accounts whose parent asset is classified as a directory (IsDirectory) are returned;
+a specified account or directory on a non-directory asset is rejected.
+The caller must be able to read the parent asset to determine its classification.  For new
+integrations, use Get-SafeguardAssetAccount instead.
+
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
 
@@ -1452,11 +1636,14 @@ function Get-SafeguardDirectoryAccount
         $local:DirectoryId = (Resolve-SafeguardDirectoryId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $DirectoryToGet)
         if ($PSBoundParameters.ContainsKey("AccountToGet"))
         {
+            $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                                 -Directory $local:DirectoryId $AccountToGet)
             Get-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
-                -AssetToGet $local:DirectoryId -AccountToGet $AccountToGet -Fields $Fields
+                -AssetToGet $local:DirectoryId -AccountToGet $local:Target.AccountId -Fields $Fields
         }
         else
         {
+            $null = (Test-SafeguardDirectoryParentAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:DirectoryId -Assert)
             Get-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
                 -AssetToGet $local:DirectoryId -Fields $Fields
         }
@@ -1465,18 +1652,17 @@ function Get-SafeguardDirectoryAccount
     {
         if ($PSBoundParameters.ContainsKey("AccountToGet"))
         {
+            $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $AccountToGet)
             Get-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
-                -AccountToGet $AccountToGet -Fields $Fields
+                -AccountToGet $local:Target.AccountId -Fields $Fields
         }
         else
         {
-            # TODO: This is an imperfect solution for now -- need Asset.IsDirectory or Platform.DeviceClass
-            # This is sufficient for now.  It really just misses Cisco ISE.
-            if ($Fields)
-            {
-                $Fields += "DomainName"
-            }
-            (Get-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Fields $Fields) | Where-Object { $_.DomainName }
+            $local:Projection = (Get-SafeguardDirectoryAccountProjection -Fields $Fields)
+            $local:Accounts = @(Get-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                                    -Fields $local:Projection.Fields)
+            Select-SafeguardDirectoryParentAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                -Accounts $local:Accounts -StripField $local:Projection.StripField
         }
     }
 }
@@ -1488,6 +1674,12 @@ Search for a directory account in Safeguard via the Web API.
 .DESCRIPTION
 Search for a directory account in Safeguard for any string fields containing
 the SearchString.
+
+This is a legacy compatibility wrapper over Find-SafeguardAssetAccount that only operates on accounts
+whose parent asset is classified as a directory.  Only accounts whose parent asset is classified as a directory (IsDirectory) are returned;
+a specified account or directory on a non-directory asset is rejected.
+The caller must be able to read the parent asset to determine its classification.  For new
+integrations, use Find-SafeguardAssetAccount instead.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -1540,23 +1732,22 @@ function Find-SafeguardDirectoryAccount
         [string[]]$Fields
     )
 
-    # TODO: This is an imperfect solution for now -- need Asset.IsDirectory or Platform.DeviceClass
-    # This is sufficient for now.  It really just misses Cisco ISE.
-    if ($Fields)
-    {
-        $Fields += "DomainName"
-    }
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Projection = (Get-SafeguardDirectoryAccountProjection -Fields $Fields)
     if ($PSCmdlet.ParameterSetName -eq "Search")
     {
-        (Find-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Fields $Fields -SearchString $SearchString) `
-            | Where-Object { $_.DomainName }
+        $local:Accounts = @(Find-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                                -Fields $local:Projection.Fields -SearchString $SearchString)
     }
     else
     {
-        (Find-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Fields $Fields -QueryFilter $QueryFilter) `
-            | Where-Object { $_.DomainName }
+        $local:Accounts = @(Find-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                                -Fields $local:Projection.Fields -QueryFilter $QueryFilter)
     }
-
+    Select-SafeguardDirectoryParentAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+        -Accounts $local:Accounts -StripField $local:Projection.StripField
 }
 
 <#
@@ -1567,6 +1758,11 @@ Create a new account on a directory managed by Safeguard via the Web API.
 Create a representation of an account on a managed directory.  Accounts passwords can
 be managed, and Safeguard can be configured to check and change those passwords.
 Policy can be created to allow access to passwords and sessions based on those passwords.
+
+This is a legacy compatibility wrapper over New-SafeguardAssetAccount that only operates on accounts
+whose parent asset is classified as a directory.  Accounts on non-directory assets are rejected before any change is made.
+The caller must be able to read the parent asset to determine its classification.  For new
+integrations, use New-SafeguardAssetAccount instead.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -1629,7 +1825,11 @@ function New-SafeguardDirectoryAccount
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    New-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -ParentAsset $ParentDirectory `
+    Import-Module -Name "$PSScriptRoot\assets.psm1" -Scope Local
+    $local:DirectoryId = (Resolve-SafeguardAssetId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $ParentDirectory)
+    $null = (Test-SafeguardDirectoryParentAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:DirectoryId -Assert)
+
+    New-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -ParentAsset $local:DirectoryId `
         -NewAccountName $NewAccountName -DomainName $DomainName -DistinguishedName $DistinguishedName -Description $Description
 }
 
@@ -1643,6 +1843,11 @@ and Safeguard can be configured to check and change those passwords.
 Policy can be created to allow access to passwords and sessions based
 on those passwords.
 
+This is a legacy compatibility wrapper over Edit-SafeguardAssetAccount that only operates on accounts
+whose parent asset is classified as a directory.  Accounts on non-directory assets are rejected before any change is made.
+The caller must be able to read the parent asset to determine its classification.  For new
+integrations, use Edit-SafeguardAssetAccount instead.
+
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
 
@@ -1653,7 +1858,10 @@ A string containing the bearer token to be used with Safeguard Web API.
 Ignore verification of Safeguard appliance SSL certificate.
 
 .PARAMETER AccountObject
-An object containing the existing asset account with desired properties set.
+An object containing the existing directory account with desired properties set.  Retrieve the complete
+account with Get-SafeguardDirectoryAccount, modify it, and pass it back (get-modify-put).  The object is
+sent as provided; its Id identifies the account, and the persisted account and parent asset are read to
+validate that the parent is a directory.
 
 .INPUTS
 None.
@@ -1666,6 +1874,11 @@ Edit-SafeguardDirectoryAccount -AccessToken $token -Appliance 10.5.32.54 -Insecu
 
 .EXAMPLE
 Edit-SafeguardDirectoryAccount -AccountObject $obj
+
+.EXAMPLE
+$acct = Get-SafeguardDirectoryAccount domain.blah.corp administrator
+$acct.Description = "Domain administrator"
+$acct | Edit-SafeguardDirectoryAccount
 #>
 function Edit-SafeguardDirectoryAccount
 {
@@ -1693,7 +1906,12 @@ function Edit-SafeguardDirectoryAccount
         {
             throw "AccountObject must not be null"
         }
-        $AccountObject = Get-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AccountToGet $AccountObject.Id
+        if (-not ($AccountObject.Id -as [int]))
+        {
+            throw "AccountObject must contain a valid account Id"
+        }
+        # Validate against the persisted account and parent; the caller's object is forwarded unchanged
+        $null = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure ([int]$AccountObject.Id))
         Edit-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AccountObject $AccountObject
     }
 }
@@ -1706,6 +1924,11 @@ Set account password inside Safeguard for directory under management via the Web
 Set the password in Safeguard for an account on a directory under management.  This
 just modifies what is stored in Safeguard.  It does not change the actual password
 of the account.
+
+This is a legacy compatibility wrapper over Set-SafeguardAssetAccountPassword that only operates on accounts
+whose parent asset is classified as a directory.  Accounts on non-directory assets are rejected before any change is made.
+The caller must be able to read the parent asset to determine its classification.  For new
+integrations, use Set-SafeguardAssetAccountPassword instead.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -1765,11 +1988,16 @@ function Set-SafeguardDirectoryAccountPassword
 
     if ($PSBoundParameters.ContainsKey("DirectoryToSet"))
     {
-        Set-SafeguardAssetAccountPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -NewPassword $NewPassword -AssetToSet $DirectoryToSet -AccountToSet $AccountToSet
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                             -Directory $DirectoryToSet $AccountToSet)
+        Set-SafeguardAssetAccountPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -NewPassword $NewPassword `
+            -AssetToSet $local:Target.DirectoryId -AccountToSet $local:Target.AccountId
     }
     else
     {
-        Set-SafeguardAssetAccountPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -NewPassword $NewPassword -AccountToSet $AccountToSet
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $AccountToSet)
+        Set-SafeguardAssetAccountPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -NewPassword $NewPassword `
+            -AccountToSet $local:Target.AccountId
     }
 }
 
@@ -1781,6 +2009,11 @@ Generate a directory account password based on profile via the Web API.
 Generate a directory account password based on profile.  The password is not actually stored in
 Safeguard, but it could be stored using Set-SafeguardDirectoryAccountPassword.  This can
 be used to facilitate manual password management.
+
+This is a legacy compatibility wrapper over New-SafeguardAssetAccountRandomPassword that only operates on accounts
+whose parent asset is classified as a directory.  Accounts on non-directory assets are rejected before any change is made.
+The caller must be able to read the parent asset to determine its classification.  For new
+integrations, use New-SafeguardAssetAccountRandomPassword instead.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -1830,11 +2063,16 @@ function New-SafeguardDirectoryAccountRandomPassword
 
     if ($PSBoundParameters.ContainsKey("DirectoryToUse"))
     {
-        New-SafeguardAssetAccountRandomPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AssetToUse $DirectoryToUse -AccountToUse $AccountToUse
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                             -Directory $DirectoryToUse $AccountToUse)
+        New-SafeguardAssetAccountRandomPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            -AssetToUse $local:Target.DirectoryId -AccountToUse $local:Target.AccountId
     }
     else
     {
-        New-SafeguardAssetAccountRandomPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AccountToUse $AccountToUse
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $AccountToUse)
+        New-SafeguardAssetAccountRandomPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            -AccountToUse $local:Target.AccountId
     }
 }
 
@@ -1845,6 +2083,11 @@ Run check password on a directory account managed by Safeguard via the Web API.
 .DESCRIPTION
 Run a task to check whether Safeguard still has the correct password for
 an account on a managed directory.
+
+This is a legacy compatibility wrapper over Test-SafeguardAssetAccountPassword that only operates on accounts
+whose parent asset is classified as a directory.  Accounts on non-directory assets are rejected before any change is made.
+The caller must be able to read the parent asset to determine its classification.  For new
+integrations, use Test-SafeguardAssetAccountPassword instead.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -1894,11 +2137,16 @@ function Test-SafeguardDirectoryAccountPassword
 
     if ($PSBoundParameters.ContainsKey("DirectoryToUse"))
     {
-        Test-SafeguardAssetAccountPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AssetToUse $DirectoryToUse -AccountToUse $AccountToUse
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                             -Directory $DirectoryToUse $AccountToUse)
+        Test-SafeguardAssetAccountPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            -AssetToUse $local:Target.DirectoryId -AccountToUse $local:Target.AccountId
     }
     else
     {
-        Test-SafeguardAssetAccountPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AccountToUse $AccountToUse
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $AccountToUse)
+        Test-SafeguardAssetAccountPassword -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            -AccountToUse $local:Target.AccountId
     }
 }
 
@@ -1909,6 +2157,11 @@ Run change password on a directory account managed by Safeguard via the Web API.
 .DESCRIPTION
 Run a task to change the password on a directory account managed by Safeguard.  This rotates the
 password on the actual directory and stores the new value in Safeguard.
+
+This is a legacy compatibility wrapper over Invoke-SafeguardAssetAccountPasswordChange that only operates on accounts
+whose parent asset is classified as a directory.  Accounts on non-directory assets are rejected before any change is made.
+The caller must be able to read the parent asset to determine its classification.  For new
+integrations, use Invoke-SafeguardAssetAccountPasswordChange instead.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -1958,11 +2211,16 @@ function Invoke-SafeguardDirectoryAccountPasswordChange
 
     if ($PSBoundParameters.ContainsKey("DirectoryToUse"))
     {
-        Invoke-SafeguardAssetAccountPasswordChange -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AssetToUse $DirectoryToUse -AccountToUse $AccountToUse
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                             -Directory $DirectoryToUse $AccountToUse)
+        Invoke-SafeguardAssetAccountPasswordChange -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            -AssetToUse $local:Target.DirectoryId -AccountToUse $local:Target.AccountId
     }
     else
     {
-        Invoke-SafeguardAssetAccountPasswordChange -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AccountToUse $AccountToUse
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $AccountToUse)
+        Invoke-SafeguardAssetAccountPasswordChange -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            -AccountToUse $local:Target.AccountId
     }
 }
 
@@ -1973,6 +2231,11 @@ Remove a directory account from Safeguard via the Web API.
 .DESCRIPTION
 Remove a directory account from Safeguard. Make sure it is not in use before
 you remove it.
+
+This is a legacy compatibility wrapper over Remove-SafeguardAssetAccount that only operates on accounts
+whose parent asset is classified as a directory.  Accounts on non-directory assets are rejected before any change is made.
+The caller must be able to read the parent asset to determine its classification.  For new
+integrations, use Remove-SafeguardAssetAccount instead.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -2022,11 +2285,16 @@ function Remove-SafeguardDirectoryAccount
 
     if ($PSBoundParameters.ContainsKey("DirectoryToUse"))
     {
-        Remove-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AssetToUse $DirectoryToUse -AccountToDelete $AccountToDelete
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                             -Directory $DirectoryToUse $AccountToDelete)
+        Remove-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            -AssetToUse $local:Target.DirectoryId -AccountToDelete $local:Target.AccountId
     }
     else
     {
-        Remove-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AccountToDelete $AccountToDelete
+        $local:Target = (Resolve-SafeguardDirectoryAccountTarget -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $AccountToDelete)
+        Remove-SafeguardAssetAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            -AccountToDelete $local:Target.AccountId
     }
 }
 
