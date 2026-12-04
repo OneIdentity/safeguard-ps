@@ -70,7 +70,7 @@ Other useful management helpers are `Reset-SafeguardA2aCredentialRetrievalApiKey
 
 ### When bidirectional updates matter
 
-The caller cmdlets `Set-SafeguardA2aPassword` and `Set-SafeguardA2aPrivateKey` write new secrets back through A2A. The integration tests explicitly create registrations with `BidirectionalEnabled = $true` by calling `Invoke-SafeguardMethod` directly, because `New-SafeguardA2a` does not currently expose that flag. If your workflow needs caller-side secret updates, verify the registration is configured for bidirectional use.
+The caller cmdlets `Set-SafeguardA2aPassword` and `Set-SafeguardA2aPrivateKey` write new secrets back through A2A. Set `-BidirectionalEnabled $true` on `New-SafeguardA2a` or `Edit-SafeguardA2a` to allow caller-side updates. Use `-Disabled $true` or `-Disabled $false` to disable or re-enable a registration. Omitting either flag uses the appliance default on create and preserves the stored value on edit.
 
 ## 3. Credential retrieval
 
@@ -104,7 +104,7 @@ That makes it the quickest way to discover which API key maps to which account.
 
 ### Direct retrieval and update cmdlets
 
-Password flow uses `Get-SafeguardA2aPassword` and `Set-SafeguardA2aPassword`. SSH key flow uses `Get-SafeguardA2aPrivateKey` and `Set-SafeguardA2aPrivateKey`, with `-KeyFormat OpenSsh|Ssh2|Putty` when needed. API key secret retrieval uses `Get-SafeguardA2aApiKeySecret`.
+Password flow uses `Get-SafeguardA2aPassword` and `Set-SafeguardA2aPassword`. SSH key flow uses `Get-SafeguardA2aPrivateKey` and `Set-SafeguardA2aPrivateKey`, with `-KeyFormat OpenSsh|Ssh2|Putty` when needed. API key secret retrieval uses `Get-SafeguardA2aApiKeySecret`. On appliances that support the `File` credential type, `Get-SafeguardA2aFile` returns the secure file contents as a single byte array without writing to disk.
 
 Representative examples from the help:
 
@@ -112,6 +112,7 @@ Representative examples from the help:
 Get-SafeguardA2aPassword <appliance> <apiKey> -Thumbprint <thumbprint> -Insecure
 Get-SafeguardA2aPassword <appliance> $apiKey -CertificateObject $cert
 Get-SafeguardA2aPrivateKey <appliance> $apiKey -CertificateObject $cert -KeyFormat Putty
+$bytes = Get-SafeguardA2aFile <appliance> $fileAccountApiKey -CertificateObject $cert
 Set-SafeguardA2aPassword <appliance> $apiKey -CertificateObject $cert -NewPassword $securePassword
 Set-SafeguardA2aPrivateKey <appliance> $apiKey -CertificateObject $cert -PrivateKey $key
 ```

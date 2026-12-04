@@ -28,7 +28,9 @@ function Invoke-SafeguardA2aMethodWithCertificate
         [Parameter(Mandatory=$false)]
         [int]$Version = 4,
         [Parameter(Mandatory=$false)]
-        [object]$Body
+        [object]$Body,
+        [Parameter(Mandatory=$false)]
+        [switch]$AsBytes
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -82,7 +84,22 @@ function Invoke-SafeguardA2aMethodWithCertificate
 
     try
     {
-        if ($PSCmdlet.ParameterSetName -eq "CertStore")
+        if ($AsBytes)
+        {
+            $local:CertificateArgument = if ($PSCmdlet.ParameterSetName -eq "CertStore")
+            {
+                @{ CertificateThumbprint = $Thumbprint }
+            }
+            else
+            {
+                @{ Certificate = $local:Cert }
+            }
+            # Invoke-RestMethod decodes a binary file as text.
+            $local:Response = Invoke-WebRequest -UseBasicParsing -Method $Method -Headers $local:Headers `
+                -Uri "https://$Appliance/service/$Service/v$Version/$RelativeUrl" @local:CertificateArgument @local:WebRequestArguments
+            $PSCmdlet.WriteObject($local:Response.RawContentStream.ToArray(), $false)
+        }
+        elseif ($PSCmdlet.ParameterSetName -eq "CertStore")
         {
             if (-not $local:BodyInternal)
             {
@@ -147,7 +164,7 @@ function Invoke-SafeguardA2aCredentialRetrieval
         [Parameter(Mandatory=$false)]
         [string]$Authorization,
         [Parameter(Mandatory=$false)]
-        [ValidateSet("Password","PrivateKey","ApiKey",IgnoreCase=$true)]
+        [ValidateSet("Password","PrivateKey","ApiKey","File",IgnoreCase=$true)]
         [string]$CredentialType,
         [Parameter(Mandatory=$false)]
         [ValidateSet("OpenSsh","Ssh2","Putty",IgnoreCase=$true)]
@@ -164,6 +181,7 @@ function Invoke-SafeguardA2aCredentialRetrieval
         "password" { $CredentialType = "Password"; break }
         "privatekey" { $CredentialType = "PrivateKey"; break }
         "apikey" { $CredentialType = "ApiKey"; break }
+        "file" { $CredentialType = "File"; break }
     }
 
     $local:RelativeUrl = "Credentials?type=$CredentialType"
@@ -178,20 +196,110 @@ function Invoke-SafeguardA2aCredentialRetrieval
         $local:RelativeUrl = "Credentials?type=$CredentialType&keyFormat=$KeyFormat"
     }
 
+    $local:AsBytes = $CredentialType -eq "File"
     if ($CertificateObject)
     {
         Invoke-SafeguardA2aMethodWithCertificate -Insecure:$Insecure -Appliance $Appliance -Authorization $Authorization `
-            -CertificateObject $CertificateObject -Service a2a -Method GET -RelativeUrl $local:RelativeUrl -Version $Version
+            -CertificateObject $CertificateObject -Service a2a -Method GET -RelativeUrl $local:RelativeUrl -Version $Version -AsBytes:$local:AsBytes
     }
     elseif (-not $Thumbprint)
     {
         Invoke-SafeguardA2aMethodWithCertificate -Insecure:$Insecure -Appliance $Appliance -Authorization $Authorization `
-            -CertificateFile $CertificateFile -Password $Password -Service a2a -Method GET -RelativeUrl $local:RelativeUrl -Version $Version
+            -CertificateFile $CertificateFile -Password $Password -Service a2a -Method GET -RelativeUrl $local:RelativeUrl -Version $Version -AsBytes:$local:AsBytes
     }
     else
     {
         Invoke-SafeguardA2aMethodWithCertificate -Insecure:$Insecure -Appliance $Appliance -Authorization $Authorization `
-            -Thumbprint $Thumbprint -Service a2a -Method GET -RelativeUrl $local:RelativeUrl -Version $Version
+            -Thumbprint $Thumbprint -Service a2a -Method GET -RelativeUrl $local:RelativeUrl -Version $Version -AsBytes:$local:AsBytes
+    }
+}
+
+<#
+.SYNOPSIS
+Get an account's secure file from Safeguard via the A2A service of the Web API.
+
+.DESCRIPTION
+Retrieves the contents of the secure file associated with an account configured
+for A2A credential retrieval, without an access request. Requires an appliance
+that supports the File credential type. No file is written to disk.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER Insecure
+Ignore verification of Safeguard appliance SSL certificate.
+
+.PARAMETER CertificateFile
+The path to a certificate file to use for authentication.
+
+.PARAMETER Password
+A secure string containing the password for decrypting the certificate file.
+
+.PARAMETER Thumbprint
+The thumbprint of a client certificate in the certificate store.
+
+.PARAMETER CertificateObject
+An in-memory X509Certificate2 object for A2A authentication.
+
+.PARAMETER ApiKey
+The A2A API key for the account that holds the secure file.
+
+.PARAMETER Version
+Version of the Web API you are using (default: 4).
+
+.OUTPUTS
+System.Byte[]. The file contents, returned as a single byte array.
+
+.EXAMPLE
+$bytes = Get-SafeguardA2aFile vault.example.com $apiKey -CertificateFile C:\certs\client.pfx -Password $pass
+
+.EXAMPLE
+$bytes = Get-SafeguardA2aFile vault.example.com $apiKey -CertificateObject $cert
+[System.IO.File]::WriteAllBytes('C:\secure\retrieved.bin', $bytes)
+
+.EXAMPLE
+Get-SafeguardA2aFile vault.example.com $apiKey -Thumbprint $thumbprint
+#>
+function Get-SafeguardA2aFile
+{
+    [OutputType([byte[]])]
+    [CmdletBinding(DefaultParameterSetName="CertStore")]
+    Param(
+        [Parameter(Mandatory=$true,Position=0)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(ParameterSetName="File",Mandatory=$true)]
+        [string]$CertificateFile,
+        [Parameter(ParameterSetName="File",Mandatory=$false)]
+        [SecureString]$Password,
+        [Parameter(ParameterSetName="CertStore",Mandatory=$true)]
+        [string]$Thumbprint,
+        [Parameter(ParameterSetName="CertObject",Mandatory=$true)]
+        [System.Security.Cryptography.X509Certificates.X509Certificate2]$CertificateObject,
+        [Parameter(Mandatory=$true,Position=1)]
+        [string]$ApiKey,
+        [Parameter(Mandatory=$false)]
+        [int]$Version = 4
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    if ($PsCmdlet.ParameterSetName -eq "CertObject")
+    {
+        Invoke-SafeguardA2aCredentialRetrieval -Insecure:$Insecure -Appliance $Appliance -Authorization "A2A $ApiKey" `
+            -CertificateObject $CertificateObject -CredentialType File -Version $Version
+    }
+    elseif ($PsCmdlet.ParameterSetName -eq "CertStore")
+    {
+        Invoke-SafeguardA2aCredentialRetrieval -Insecure:$Insecure -Appliance $Appliance -Authorization "A2A $ApiKey" `
+            -Thumbprint $Thumbprint -CredentialType File -Version $Version
+    }
+    else
+    {
+        Invoke-SafeguardA2aCredentialRetrieval -Insecure:$Insecure -Appliance $Appliance -Authorization "A2A $ApiKey" `
+            -CertificateFile $CertificateFile -Password $Password -CredentialType File -Version $Version
     }
 }
 
