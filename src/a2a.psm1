@@ -351,6 +351,12 @@ An integer containing the ID of the certificate user or a string containing the 
 .PARAMETER VisibleToCertificateUsers
 Whether to make this A2A registration visible to the certificate user.
 
+.PARAMETER BidirectionalEnabled
+Whether to allow credential updates through this registration. Omit to use the appliance default.
+
+.PARAMETER Disabled
+Whether to disable this registration. Omit to use the appliance default.
+
 .INPUTS
 None.
 
@@ -362,6 +368,9 @@ New-SafeguardA2a -AccessToken $token -Appliance 10.5.32.54 -Insecure
 
 .EXAMPLE
 New-SafeguardA2a "Ticket System" TicketSystemUser -Description "Ticket System Requester" -VisibleToCertificateUsers
+
+.EXAMPLE
+New-SafeguardA2a "Ticket System" TicketSystemUser -BidirectionalEnabled $true -Disabled $false
 #>
 function New-SafeguardA2a
 {
@@ -380,7 +389,11 @@ function New-SafeguardA2a
         [Parameter(Mandatory=$false)]
         [string]$Description,
         [Parameter(Mandatory=$false)]
-        [switch]$VisibleToCertificateUsers
+        [switch]$VisibleToCertificateUsers,
+        [Parameter(Mandatory=$false)]
+        [bool]$BidirectionalEnabled,
+        [Parameter(Mandatory=$false)]
+        [bool]$Disabled
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -396,6 +409,8 @@ function New-SafeguardA2a
 
     if ($PSBoundParameters.ContainsKey("Description")) { $local:Body.Description = $Description }
     if ($VisibleToCertificateUsers) { $local:Body.VisibleToCertificateUsers = $true }
+    if ($PSBoundParameters.ContainsKey("BidirectionalEnabled")) { $local:Body.BidirectionalEnabled = $BidirectionalEnabled }
+    if ($PSBoundParameters.ContainsKey("Disabled")) { $local:Body.Disabled = $Disabled }
 
     Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core POST "A2ARegistrations" -Body $local:Body
 }
@@ -493,6 +508,12 @@ An object containing the existing A2A registration with desired properties set.
 .PARAMETER VisibleToCertificateUsers
 Whether to make this A2A registration visible to the certificate user.
 
+.PARAMETER BidirectionalEnabled
+Whether to allow credential updates through this registration. Omit to leave unchanged.
+
+.PARAMETER Disabled
+Whether to disable this registration. Omit to leave unchanged.
+
 .INPUTS
 None.
 
@@ -510,6 +531,9 @@ Edit-SafeguardA2a $obj -VisibleToCertificateUsers
 
 .EXAMPLE
 Edit-SafeguardA2a -AccessToken $token -Appliance 10.5.32.54 -Insecure -A2aObject $obj
+
+.EXAMPLE
+Edit-SafeguardA2a "Ticket System" -BidirectionalEnabled $false -Disabled $true
 #>
 function Edit-SafeguardA2a
 {
@@ -531,6 +555,10 @@ function Edit-SafeguardA2a
         [object]$CertificateUser,
         [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
         [switch]$VisibleToCertificateUsers,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [bool]$BidirectionalEnabled,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [bool]$Disabled,
         [Parameter(ParameterSetName="Object",Mandatory=$true,Position=0,ValueFromPipeline=$true)]
         [object]$A2aObject
     )
@@ -544,7 +572,7 @@ function Edit-SafeguardA2a
         if ($PSCmdlet.ParameterSetName -eq "Attributes")
         {
             $local:A2aId = (Resolve-SafeguardA2aId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $A2aToEdit)
-            $A2aObject = (Get-SafeguardA2a $local:A2aId)
+            $A2aObject = Get-SafeguardA2a -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:A2aId
             if ($PSBoundParameters.ContainsKey("Name")) { $A2aObject.AppName = $Name }
             if ($PSBoundParameters.ContainsKey("Description")) { $A2aObject.Description = $Description }
             if ($PSBoundParameters.ContainsKey("CertificateUser"))
@@ -556,6 +584,14 @@ function Edit-SafeguardA2a
             {
                 if ($VisibleToCertificateUsers) { $A2aObject.VisibleToCertificateUsers = $true }
                 else { $A2aObject.VisibleToCertificateUsers = $false }
+            }
+            if ($PSBoundParameters.ContainsKey("BidirectionalEnabled"))
+            {
+                $A2aObject | Add-Member -NotePropertyName BidirectionalEnabled -NotePropertyValue $BidirectionalEnabled -Force
+            }
+            if ($PSBoundParameters.ContainsKey("Disabled"))
+            {
+                $A2aObject | Add-Member -NotePropertyName Disabled -NotePropertyValue $Disabled -Force
             }
         }
         else
@@ -731,7 +767,9 @@ Ignore verification of Safeguard appliance SSL certificate.
 An integer containing the ID of the A2A registration to get or a string containing the name.
 
 .PARAMETER AccountObj
-An object representing the account to get the credential retrieval configuration for.
+An asset account or retrievable account object. Uses AccountId when present, otherwise Id.
+If the object includes AssetId, it is passed through. Existing API keys and IP restrictions
+are not copied from the object.
 
 .PARAMETER Asset
 An integer containing the ID of the asset or a string containing the name.
@@ -753,6 +791,10 @@ Add-SafeguardA2aCredentialRetrieval -AccessToken $token -Appliance 10.5.32.54 -I
 
 .EXAMPLE
 Add-SafeguardA2aCredentialRetrieval "Ticket System" linux.test.machine root -IpRestrictions "10.5.5.32","10.5.5.33"
+
+.EXAMPLE
+Get-SafeguardA2aCredentialRetrieval "Source Registration" -Account 42 |
+    Add-SafeguardA2aCredentialRetrieval "Target Registration"
 #>
 function Add-SafeguardA2aCredentialRetrieval
 {
@@ -805,8 +847,23 @@ function Add-SafeguardA2aCredentialRetrieval
         $local:Body = @{}
         if ($PsCmdlet.ParameterSetName -eq "Object")
         {
-            $local:Body.AccountId = $AccountObj.Id
-            $local:Body.AssetId = $AccountObj.AssetId
+            $local:ObjectAccountId = $AccountObj.AccountId
+            if ($null -eq $local:ObjectAccountId) { $local:ObjectAccountId = $AccountObj.Id }
+            $local:AccountId = 0
+            if (-not [int]::TryParse([string]$local:ObjectAccountId, [ref]$local:AccountId) -or $local:AccountId -le 0)
+            {
+                throw "AccountObj must contain a positive integer AccountId or Id"
+            }
+            $local:Body.AccountId = $local:AccountId
+            if ($null -ne $AccountObj.AssetId)
+            {
+                $local:AssetId = 0
+                if (-not [int]::TryParse([string]$AccountObj.AssetId, [ref]$local:AssetId) -or $local:AssetId -le 0)
+                {
+                    throw "AccountObj AssetId must be a positive integer when supplied"
+                }
+                $local:Body.AssetId = $local:AssetId
+            }
         }
         else
         {

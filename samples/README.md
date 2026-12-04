@@ -7,6 +7,23 @@ cmdlets are often the best choice, but `Invoke-SafeguardMethod` can be used to c
 the Safeguard API whether or not there is a specific cmdlet that uses that endpoint. In fact,
 nearly every cmdlet in the safeguard-ps module is implemented using `Invoke-SafeguardMethod`.
 
+## Retrieve a secure file through A2A
+
+On an appliance that supports the File credential type, register the certificate user
+and add the account that holds the secure file. The API key below identifies that
+account's A2A retrieval configuration.
+
+```powershell
+$registration = New-SafeguardA2a "File consumer" FileConsumerCertUser
+Add-SafeguardA2aCredentialRetrieval $registration.Id -Account $accountId | Out-Null
+$apiKey = Get-SafeguardA2aCredentialRetrievalApiKey $registration.Id -Account $accountId
+
+$bytes = Get-SafeguardA2aFile vault.example.com $apiKey -CertificateObject $clientCertificate
+[System.IO.File]::WriteAllBytes('C:\secure\retrieved.bin', $bytes)
+```
+
+`Get-SafeguardA2aFile` returns the exact bytes in memory and does not write a file itself.
+
 ## Sample Scripts
 
 - **certificate-user-demo.ps1**

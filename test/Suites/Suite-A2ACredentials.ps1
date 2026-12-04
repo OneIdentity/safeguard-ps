@@ -40,6 +40,7 @@
 
         # Pre-cleanup: remove stale objects (reverse dependency order)
         Remove-SgPsStaleTestObject -Collection "A2ARegistrations" -Name $testA2a
+        Remove-SgPsStaleTestObject -Collection "AssetAccounts" -Name "${prefix}_A2aFileAcct"
         Remove-SgPsStaleTestObject -Collection "AssetAccounts" -Name $testAccount
         Remove-SgPsStaleTestObject -Collection "Assets" -Name $testAsset
         Remove-SgPsStaleTestObject -Collection "Users" -Name $certUser
@@ -99,13 +100,8 @@
         $Context.SuiteData["AccountPassword"] = $accountPassword
 
         # 4. Create A2A registration with credential retrieval (BidirectionalEnabled for Set-Password)
-        $a2aReg = Invoke-SafeguardMethod -Insecure Core POST "A2ARegistrations" -Body @{
-            AppName = $testA2a
-            CertificateUserId = $cUser.Id
-            Description = "A2A credential retrieval test"
-            VisibleToCertificateUsers = $true
-            BidirectionalEnabled = $true
-        }
+        $a2aReg = New-SafeguardA2a -Insecure $testA2a $cUser.Id `
+            -Description "A2A credential retrieval test" -VisibleToCertificateUsers -BidirectionalEnabled $true
         $Context.SuiteData["A2aId"] = $a2aReg.Id
         Register-SgPsTestCleanup -Description "Delete A2A registration" -Action {
             param($Ctx)
@@ -113,7 +109,7 @@
         }
 
         # 5. Add credential retrieval for the account
-        Add-SafeguardA2aCredentialRetrieval -Insecure $Context.SuiteData["A2aId"] `
+        $null = Add-SafeguardA2aCredentialRetrieval -Insecure $Context.SuiteData["A2aId"] `
             -Asset $testAsset -Account $testAccount
 
         # 6. Get the API key
@@ -213,6 +209,37 @@
             $retrieved = Get-SafeguardA2aPassword -Appliance $appliance -Insecure `
                 -CertificateObject $certObj -ApiKey $apiKey
             $retrieved -eq "CertObjPwd_3kLm!"
+        }
+
+        Test-SgPsAssert "Get-SafeguardA2aFile preserves binary contents via PFX and CertificateObject" {
+            $fileAccount = New-SafeguardAssetAccount -Insecure $Context.SuiteData["AssetId"] `
+                "$($Context.TestPrefix)_A2aFileAcct"
+            $Context.SuiteData["FileAccountId"] = $fileAccount.Id
+            Register-SgPsTestCleanup -Description "Delete A2A file account" -Action {
+                param($Ctx)
+                $null = Remove-SafeguardAssetAccount -Insecure -AccountToDelete $Ctx.SuiteData["FileAccountId"]
+            }
+            $bytes = [byte[]]@(0, 10, 13, 65, 128, 255)
+            $path = [System.IO.Path]::GetTempFileName()
+            try {
+                [System.IO.File]::WriteAllBytes($path, $bytes)
+                $null = Invoke-SafeguardMethod -Insecure Core PUT "AssetAccounts/$($fileAccount.Id)/SecureFile" `
+                    -ContentType "application/octet-stream" -InFile $path -Parameters @{ fileName = "a2a-test.bin" }
+            } finally {
+                Remove-Item -LiteralPath $path
+            }
+            $regId = $Context.SuiteData["A2aId"]
+            $null = Add-SafeguardA2aCredentialRetrieval -Insecure $regId -Account $fileAccount.Id
+            Register-SgPsTestCleanup -Description "Remove A2A file credential retrieval" -Action {
+                param($Ctx)
+                $null = Remove-SafeguardA2aCredentialRetrieval -Insecure $Ctx.SuiteData["A2aId"] -Account $Ctx.SuiteData["FileAccountId"]
+            }
+            $fileApiKey = Get-SafeguardA2aCredentialRetrievalApiKey -Insecure $regId -Account $fileAccount.Id
+            $fromPfx = Get-SafeguardA2aFile $appliance $fileApiKey -Insecure -CertificateFile $pfx -Password $pfxPwd
+            $fromObject = Get-SafeguardA2aFile $appliance $fileApiKey -Insecure -CertificateObject $certObj
+            $expected = [Convert]::ToBase64String($bytes)
+            $fromPfx -is [byte[]] -and [Convert]::ToBase64String($fromPfx) -ceq $expected -and
+                $fromObject -is [byte[]] -and [Convert]::ToBase64String($fromObject) -ceq $expected
         }
     }
 

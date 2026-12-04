@@ -9,6 +9,7 @@
         $prefix = $Context.TestPrefix
         $testA2a = "${prefix}_A2aReg1"
         $testA2a2 = "${prefix}_A2aReg2"
+        $testA2a3 = "${prefix}_A2aReg3"
         $testUser = "${prefix}_A2aUser"
         $testAsset = "${prefix}_A2aAsset"
         $testAccount = "${prefix}_A2aAcct"
@@ -35,6 +36,7 @@
         # Pre-cleanup
         Remove-SgPsStaleTestObject -Collection "A2ARegistrations" -Name $testA2a
         Remove-SgPsStaleTestObject -Collection "A2ARegistrations" -Name $testA2a2
+        Remove-SgPsStaleTestObject -Collection "A2ARegistrations" -Name $testA2a3
         Remove-SgPsStaleTestObject -Collection "AssetAccounts" -Name $testAccount
         Remove-SgPsStaleTestObject -Collection "Assets" -Name $testAsset
         Remove-SgPsStaleTestObject -Collection "Users" -Name $testUser
@@ -43,6 +45,7 @@
 
         $Context.SuiteData["TestA2a"] = $testA2a
         $Context.SuiteData["TestA2a2"] = $testA2a2
+        $Context.SuiteData["TestA2a3"] = $testA2a3
 
         # Install trusted cert chain (required for cert user)
         Install-SafeguardTrustedCertificate -Insecure $rootPem
@@ -135,6 +138,23 @@
             $reg.Id -eq $Context.SuiteData["A2aId"]
         }
 
+        Test-SgPsAssert "New-SafeguardA2a leaves omitted flags at appliance defaults" {
+            $reg = Get-SafeguardA2a -Insecure $Context.SuiteData["A2aId"]
+            $false -eq $reg.BidirectionalEnabled -and $false -eq $reg.Disabled
+        }
+
+        Test-SgPsAssert "New-SafeguardA2a persists explicitly enabled flags" {
+            $reg = New-SafeguardA2a -Insecure $Context.SuiteData["TestA2a3"] $Context.SuiteData["UserId"] `
+                -BidirectionalEnabled $true -Disabled $true
+            $Context.SuiteData["A2a3Id"] = $reg.Id
+            Register-SgPsTestCleanup -Description "Delete disabled A2A registration" -Action {
+                param($Ctx)
+                $null = Remove-SafeguardA2a -Insecure $Ctx.SuiteData["A2a3Id"]
+            }
+            $readback = Get-SafeguardA2a -Insecure $reg.Id
+            $readback.BidirectionalEnabled -and $readback.Disabled
+        }
+
         # --- Edit-SafeguardA2a (attributes) ---
         Test-SgPsAssert "Edit-SafeguardA2a updates description" {
             $updated = Edit-SafeguardA2a -Insecure $Context.SuiteData["A2aId"] -Description "Updated A2A desc"
@@ -151,6 +171,29 @@
         Test-SgPsAssert "Edit-SafeguardA2a changes persisted" {
             $readback = Get-SafeguardA2a -Insecure $Context.SuiteData["A2aId"]
             $readback.Description -eq "Modified via object"
+        }
+
+        Test-SgPsAssert "Edit-SafeguardA2a sets true flags without changing other fields" {
+            $id = $Context.SuiteData["A2aId"]
+            $before = Get-SafeguardA2a -Insecure $id
+            $null = Edit-SafeguardA2a -Insecure $id -BidirectionalEnabled $true -Disabled $true
+            $after = Get-SafeguardA2a -Insecure $id
+            $after.BidirectionalEnabled -and $after.Disabled -and
+                $after.AppName -eq $before.AppName -and $after.Description -eq $before.Description -and
+                $after.CertificateUserId -eq $before.CertificateUserId -and
+                $after.VisibleToCertificateUsers -eq $before.VisibleToCertificateUsers
+        }
+        Test-SgPsAssert "Edit-SafeguardA2a preserves omitted flags" {
+            $id = $Context.SuiteData["A2aId"]
+            $null = Edit-SafeguardA2a -Insecure $id -Description "Flags left unchanged"
+            $after = Get-SafeguardA2a -Insecure $id
+            $after.BidirectionalEnabled -and $after.Disabled -and $after.Description -eq "Flags left unchanged"
+        }
+        Test-SgPsAssert "Edit-SafeguardA2a persists explicit false flags" {
+            $id = $Context.SuiteData["A2aId"]
+            $null = Edit-SafeguardA2a -Insecure $id -BidirectionalEnabled $false -Disabled $false
+            $after = Get-SafeguardA2a -Insecure $id
+            $false -eq $after.BidirectionalEnabled -and $false -eq $after.Disabled
         }
 
         # --- Add-SafeguardA2aCredentialRetrieval ---
@@ -285,7 +328,8 @@
 
         # --- New-SafeguardA2a (second, for remove test) ---
         Test-SgPsAssert "New-SafeguardA2a second registration" {
-            $reg2 = New-SafeguardA2a -Insecure $testA2a2 -CertificateUser $Context.SuiteData["TestUser"]
+            $reg2 = New-SafeguardA2a -Insecure $testA2a2 -CertificateUser $Context.SuiteData["TestUser"] `
+                -BidirectionalEnabled $false -Disabled $false
             $Context.SuiteData["A2a2Id"] = $reg2.Id
 
             Register-SgPsTestCleanup -Description "Delete A2A registration $testA2a2" -Action {
@@ -293,6 +337,48 @@
                 try { Remove-SafeguardA2a -Insecure $Ctx.SuiteData['A2a2Id'] } catch {}
             }
             $reg2.AppName -eq $testA2a2
+        }
+        Test-SgPsAssert "New-SafeguardA2a persists explicitly false flags" {
+            $reg = Get-SafeguardA2a -Insecure $Context.SuiteData["A2a2Id"]
+            $false -eq $reg.BidirectionalEnabled -and $false -eq $reg.Disabled
+        }
+
+        Test-SgPsAssert "Add-SafeguardA2aCredentialRetrieval accepts a legacy asset account object" {
+            $id = $Context.SuiteData["A2a2Id"]
+            $accountId = $Context.SuiteData["AccountId"]
+            $account = Get-SafeguardAssetAccount -Insecure $Context.SuiteData["AssetId"] $accountId
+            $null = Add-SafeguardA2aCredentialRetrieval -Insecure $id -AccountObj $account
+            $retrieval = Get-SafeguardA2aCredentialRetrieval -Insecure $id -Account $accountId
+            $retrieval.AccountId -eq $accountId -and $retrieval.AssetId -eq $Context.SuiteData["AssetId"]
+        }
+        Test-SgPsAssert "Add-SafeguardA2aCredentialRetrieval accepts getter output on the pipeline" {
+            $accountId = $Context.SuiteData["AccountId"]
+            $source = Get-SafeguardA2aCredentialRetrieval -Insecure $Context.SuiteData["A2a2Id"] -Account $accountId
+            $target = $Context.SuiteData["A2aId"]
+            $null = $source | Add-SafeguardA2aCredentialRetrieval -Insecure $target -IpRestrictions "192.0.2.1"
+            $retrieval = Get-SafeguardA2aCredentialRetrieval -Insecure $target -Account $accountId
+            $retrieval.AccountId -eq $accountId -and $retrieval.AssetId -eq $source.AssetId -and
+                $retrieval.ApiKey -ne $source.ApiKey -and @($retrieval.IpRestrictions).Count -eq 1 -and
+                $retrieval.IpRestrictions[0] -eq "192.0.2.1"
+        }
+        Test-SgPsAssert "Add-SafeguardA2aCredentialRetrieval rejects invalid object IDs without mutation" {
+            $target = $Context.SuiteData["A2a3Id"]
+            $accountId = $Context.SuiteData["AccountId"]
+            $invalidObjects = @(
+                @{ AssetId = $Context.SuiteData["AssetId"] }
+                @{ AccountId = 0; Id = $accountId }
+                @{ AccountId = "not-an-id"; Id = $accountId }
+                @{ Id = $accountId; AssetId = "not-an-id" }
+            )
+            foreach ($invalid in $invalidObjects) {
+                try {
+                    $null = Add-SafeguardA2aCredentialRetrieval -Insecure $target -AccountObj $invalid
+                    return $false
+                } catch {
+                    if ($_.Exception.Message -notlike "AccountObj *positive integer*") { throw }
+                }
+            }
+            -not (Get-SafeguardA2aCredentialRetrieval -Insecure $target)
         }
 
         # --- Remove-SafeguardA2a ---

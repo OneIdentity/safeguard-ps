@@ -302,7 +302,7 @@ FunctionsToExport = @(
     'Clear-SafeguardA2aAccessRequestBrokerIpRestriction',
     'Reset-SafeguardA2aAccessRequestBrokerApiKey','Get-SafeguardA2aAccessRequestBrokerApiKey',
     # a2acallers.psm1
-    'Get-SafeguardA2aRetrievableAccount','Get-SafeguardA2aPassword','Get-SafeguardA2aPrivateKey','Get-SafeguardA2aApiKeySecret',
+    'Get-SafeguardA2aRetrievableAccount','Get-SafeguardA2aPassword','Get-SafeguardA2aPrivateKey','Get-SafeguardA2aApiKeySecret','Get-SafeguardA2aFile',
     'New-SafeguardA2aAccessRequest','Set-SafeguardA2aPassword','Set-SafeguardA2aPrivateKey',
     'Wait-SafeguardA2aEvent','Invoke-SafeguardA2aPasswordHandler','Invoke-SafeguardA2aSshKeyHandler',
     # starling.psm1
