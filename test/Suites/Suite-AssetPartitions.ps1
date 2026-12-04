@@ -10,16 +10,20 @@
         $testPartition = "${prefix}_Partition1"
         $testPartition2 = "${prefix}_Partition2"
         $testOwnerUser = "${prefix}_PartOwner"
+        $testOtherOwner = "${prefix}_PartOtherOwner"
+        $testOwnerGroup = "${prefix}_PartOwnerGroup"
 
         # Pre-cleanup
         Remove-SgPsStaleTestObject -Collection "AssetPartitions" -Name $testPartition
         Remove-SgPsStaleTestObject -Collection "AssetPartitions" -Name $testPartition2
+        Remove-SgPsStaleTestObject -Collection "UserGroups" -Name $testOwnerGroup
         Remove-SgPsStaleTestObject -Collection "Users" -Name $testOwnerUser
+        Remove-SgPsStaleTestObject -Collection "Users" -Name $testOtherOwner
 
         # Create a user to serve as partition owner
         $secPwd = ConvertTo-SecureString "Owner1234!abcXYZ" -AsPlainText -Force
         $owner = New-SafeguardUser -Insecure -Provider -1 -NewUserName $testOwnerUser `
-            -FirstName "Partition" -LastName "Owner" -Password $secPwd
+            -FirstName $prefix -LastName "Partition Owner" -Password $secPwd
         $Context.SuiteData["OwnerId"] = $owner.Id
         $Context.SuiteData["OwnerName"] = $testOwnerUser
 
@@ -27,6 +31,25 @@
             param($Ctx)
             try { Remove-SafeguardUser -Insecure $Ctx.SuiteData['OwnerId'] } catch {}
         }
+
+        # The second user shares a display name to exercise ambiguous user lookup.
+        $otherOwner = New-SafeguardUser -Insecure -Provider -1 -NewUserName $testOtherOwner `
+            -FirstName $owner.FirstName -LastName $owner.LastName -Password $secPwd
+        $Context.SuiteData["OtherOwnerId"] = $otherOwner.Id
+        $Context.SuiteData["AmbiguousOwnerName"] = $owner.DisplayName
+        Register-SgPsTestCleanup -Description "Delete unrelated partition owner" -Action {
+            param($Ctx)
+            Remove-SafeguardUser -Insecure $Ctx.SuiteData["OtherOwnerId"] | Out-Null
+        }
+
+        $group = New-SafeguardUserGroup -Insecure $testOwnerGroup
+        $Context.SuiteData["OwnerGroupId"] = $group.Id
+        $Context.SuiteData["OwnerGroupName"] = $testOwnerGroup
+        Register-SgPsTestCleanup -Description "Delete partition owner group" -Action {
+            param($Ctx)
+            Remove-SafeguardUserGroup -Insecure $Ctx.SuiteData["OwnerGroupId"] | Out-Null
+        }
+        Add-SafeguardUserGroupMember -Insecure $group.Id -UserList $owner.Id,$otherOwner.Id | Out-Null
 
         $Context.SuiteData["TestPartition"] = $testPartition
         $Context.SuiteData["TestPartition2"] = $testPartition2
@@ -112,6 +135,87 @@
             $owners = Get-SafeguardAssetPartitionOwner -Insecure $Context.SuiteData["PartitionId"]
             $found = @($owners) | Where-Object { $_.Name -eq $ownerName }
             $null -eq $found
+        }
+
+        $partitionId = $Context.SuiteData["PartitionId"]
+        $ownerId = $Context.SuiteData["OwnerId"]
+        $otherOwnerId = $Context.SuiteData["OtherOwnerId"]
+        $groupId = $Context.SuiteData["OwnerGroupId"]
+        $groupName = $Context.SuiteData["OwnerGroupName"]
+        $ambiguousName = $Context.SuiteData["AmbiguousOwnerName"]
+
+        Test-SgPsAssert "Group-only add uses the current partition and keeps the group intact" {
+            $null = Add-SafeguardAssetPartitionOwner -Insecure $partitionId $otherOwnerId
+            Enter-SafeguardAssetPartition -Insecure $partitionId
+            try {
+                $added = @(Add-SafeguardAssetPartitionOwner -Insecure -GroupList $groupName)
+            } finally {
+                Exit-SafeguardAssetPartition
+            }
+            $owners = @(Get-SafeguardAssetPartitionOwner -Insecure $partitionId)
+            $added.Id -contains $groupId -and
+                @($owners | Where-Object { $_.Id -eq $groupId -and $_.PrincipalKind -eq "Group" }).Count -eq 1 -and
+                $owners.Id -contains $otherOwnerId -and $owners.Id -notcontains $ownerId
+        }
+
+        Test-SgPsAssert "Group-only remove by ID preserves a member who is also a direct owner" {
+            $null = Remove-SafeguardAssetPartitionOwner -Insecure $partitionId -GroupList $groupId
+            $owners = @(Get-SafeguardAssetPartitionOwner -Insecure $partitionId)
+            $owners.Id -notcontains $groupId -and $owners.Id -contains $otherOwnerId
+        }
+
+        $testRejectedOwners = {
+            param($command)
+
+            $before = @(Get-SafeguardAssetPartitionOwner -Insecure $partitionId)
+            Test-SgPsAssertThrows "$command rejects a user name in GroupList" {
+                $null = & $command -Insecure $partitionId -UserList $ownerId -GroupList $groupId,$ownerName
+            } -ExpectedMessage "Unable to find user group matching '$ownerName'"
+            Test-SgPsAssertThrows "$command rejects an ambiguous user name" {
+                $null = & $command -Insecure $partitionId -UserList $ownerId,$ambiguousName -GroupList $groupId
+            } -ExpectedMessage "users matching '$ambiguousName'"
+            Test-SgPsAssertThrows "$command rejects an invalid group ID" {
+                $null = & $command -Insecure $partitionId -UserList $ownerId -GroupList $otherOwnerId
+            }
+
+            foreach ($case in @(
+                @{ Label = "omitted lists"; Arguments = @{}; Message = "Specify at least one owner" }
+                @{ Label = "an empty UserList"; Arguments = @{ UserList = @(); GroupList = $groupId }; Message = "UserList" }
+                @{ Label = "an empty GroupList"; Arguments = @{ UserList = $ownerId; GroupList = @() }; Message = "GroupList" }
+                @{ Label = "a null UserList"; Arguments = @{ UserList = $null; GroupList = $groupId }; Message = "UserList" }
+                @{ Label = "a null GroupList"; Arguments = @{ UserList = $ownerId; GroupList = $null }; Message = "GroupList" }
+                @{ Label = "a null group entry"; Arguments = @{ UserList = $ownerId; GroupList = @($groupId, $null) }; Message = "GroupList" }
+                @{ Label = "a false group entry"; Arguments = @{ UserList = $ownerId; GroupList = @($groupId, $false) }; Message = "GroupList" }
+            )) {
+                $arguments = $case.Arguments
+                Test-SgPsAssertThrows "$command rejects $($case.Label)" {
+                    $null = & $command -Insecure $partitionId @arguments
+                } -ExpectedMessage $case.Message
+            }
+
+            Test-SgPsAssert "$command leaves all owners unchanged after rejected inputs" {
+                $after = @(Get-SafeguardAssetPartitionOwner -Insecure $partitionId)
+                $null -eq (Compare-Object $before $after -Property Id,PrincipalKind)
+            }
+        }
+
+        & $testRejectedOwners "Add-SafeguardAssetPartitionOwner"
+
+        Test-SgPsAssert "Mixed add deduplicates IDs and preserves unrelated owners" {
+            $null = Add-SafeguardAssetPartitionOwner -Insecure $partitionId $ownerName,$ownerId -GroupList $groupId,$groupName
+            $owners = @(Get-SafeguardAssetPartitionOwner -Insecure $partitionId)
+            @($owners | Where-Object { $_.Id -eq $ownerId -and $_.PrincipalKind -eq "User" }).Count -eq 1 -and
+                @($owners | Where-Object { $_.Id -eq $groupId -and $_.PrincipalKind -eq "Group" }).Count -eq 1 -and
+                $owners.Id -contains $otherOwnerId
+        }
+
+        & $testRejectedOwners "Remove-SafeguardAssetPartitionOwner"
+
+        Test-SgPsAssert "Mixed remove accepts duplicate user and group references and preserves unrelated owners" {
+            $null = Remove-SafeguardAssetPartitionOwner -Insecure $testPartition `
+                -UserList $ownerId,$ownerName -GroupList $groupName,$groupId
+            $owners = @(Get-SafeguardAssetPartitionOwner -Insecure $partitionId)
+            $owners.Id -notcontains $ownerId -and $owners.Id -notcontains $groupId -and $owners.Id -contains $otherOwnerId
         }
 
         # --- Enter-SafeguardAssetPartition ---
