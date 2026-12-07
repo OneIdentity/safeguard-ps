@@ -1722,6 +1722,98 @@ function Get-SafeguardAssetAccount
 
 <#
 .SYNOPSIS
+Get target-system elevation groups for an asset account in Safeguard.
+
+.DESCRIPTION
+Get the PrivilegeGroupMembershipList of a single asset account using
+Get-SafeguardAssetAccount. Entries are target-system group-name strings for
+account JIT privileges, not Safeguard account-group IDs. An empty list emits
+no entries. The appliance must support PrivilegeGroupMembershipList.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+A string containing the bearer token to be used with Safeguard Web API.
+
+.PARAMETER Insecure
+Ignore verification of Safeguard appliance SSL certificate.
+
+.PARAMETER AssetPartition
+An integer containing an ID or a string containing the name of the asset partition
+to get the asset account from.
+
+.PARAMETER AssetPartitionId
+An integer containing the asset partition ID to get the asset account from.
+(If specified, this will override the AssetPartition parameter)
+
+.PARAMETER AssetToGet
+An integer containing the ID of the asset to get the account from or a string containing the name.
+
+.PARAMETER AccountToGet
+An integer containing the ID of the account to get or a string containing the name.
+An account selector is required.
+
+.INPUTS
+None.
+
+.OUTPUTS
+System.String. Target-system group names.
+
+.EXAMPLE
+Get-SafeguardAccountElevationGroup mysystem.domain.com administrator
+
+Returns each configured elevation group as a string.
+
+.EXAMPLE
+$groups = @(Get-SafeguardAccountElevationGroup -AccountToGet 123 -AssetPartition "Servers")
+
+Collects the group names in an array, including an empty array when no groups are configured.
+
+.LINK
+Get-SafeguardAssetAccount
+
+.LINK
+Set-SafeguardAccountElevationGroup
+#>
+function Get-SafeguardAccountElevationGroup
+{
+    [OutputType([string])]
+    [CmdletBinding()]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$false)]
+        [object]$AssetPartition,
+        [Parameter(Mandatory=$false)]
+        [int]$AssetPartitionId = $null,
+        [Parameter(Mandatory=$false,Position=0)]
+        [object]$AssetToGet,
+        [Parameter(Mandatory=$true,Position=1)]
+        [object]$AccountToGet
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Account = Get-SafeguardAssetAccount @PSBoundParameters
+    if (-not $local:Account.PSObject.Properties["PrivilegeGroupMembershipList"])
+    {
+        throw "The account does not expose PrivilegeGroupMembershipList. The appliance must support account JIT privileges."
+    }
+
+    foreach ($local:GroupName in $local:Account.PrivilegeGroupMembershipList)
+    {
+        $local:GroupName
+    }
+}
+
+<#
+.SYNOPSIS
 Search for an asset account in Safeguard via the Web API.
 
 .DESCRIPTION
@@ -1981,7 +2073,9 @@ An integer containing the ID of a password profile or a string containing the na
 password profile to assign to this account.
 
 .PARAMETER PrivilegeGroupMembershipList
-An array of strings containing group names for account JIT privileges.
+An array of target-system group-name strings for account JIT privileges, not
+Safeguard account-group IDs. Replaces the complete list; an explicit empty array
+clears it. Set-SafeguardAccountElevationGroup provides a dedicated setter.
 
 .PARAMETER AccountObject
 An object containing the existing asset account with desired properties set.
@@ -2006,6 +2100,9 @@ Edit-SafeguardAssetAccount mysystem.domain.com root -PasswordProfile "StandardPr
 
 .EXAMPLE
 Edit-SafeguardAssetAccount mysystem.domain.com root -PrivilegeGroupMembershipList "Group1","Group2"
+
+.EXAMPLE
+Edit-SafeguardAssetAccount mysystem.domain.com root -PrivilegeGroupMembershipList @()
 #>
 function Edit-SafeguardAssetAccount
 {
@@ -2085,6 +2182,97 @@ function Edit-SafeguardAssetAccount
 
         Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core PUT "AssetAccounts/$($AccountObject.Id)" -Body $AccountObject
     }
+}
+
+<#
+.SYNOPSIS
+Set target-system elevation groups for an asset account in Safeguard.
+
+.DESCRIPTION
+Replace the complete PrivilegeGroupMembershipList of a single asset account
+using Edit-SafeguardAssetAccount, preserving unrelated account properties.
+Entries are target-system group-name strings for account JIT privileges, not
+Safeguard account-group IDs. Names are not resolved through Safeguard group cmdlets.
+An explicitly empty array clears the list; an omitted or null list is not accepted.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+A string containing the bearer token to be used with Safeguard Web API.
+
+.PARAMETER Insecure
+Ignore verification of Safeguard appliance SSL certificate.
+
+.PARAMETER AssetPartition
+An integer containing an ID or a string containing the name of the asset partition
+to edit the asset account in.
+
+.PARAMETER AssetPartitionId
+An integer containing the asset partition ID to edit the asset account in.
+(If specified, this will override the AssetPartition parameter)
+
+.PARAMETER AssetToEdit
+An integer containing the ID of the asset to edit the account of or a string containing the name.
+
+.PARAMETER AccountToEdit
+An integer containing the ID of the account to edit or a string containing the name.
+An account selector is required.
+
+.PARAMETER PrivilegeGroupMembershipList
+The complete array of target-system group-name strings to assign.
+Pass @() to clear all configured elevation groups.
+
+.INPUTS
+None.
+
+.OUTPUTS
+JSON response from Safeguard Web API containing the updated asset account.
+
+.EXAMPLE
+Set-SafeguardAccountElevationGroup mysystem.domain.com administrator -PrivilegeGroupMembershipList "Group1","Group2"
+
+Replaces all previously configured elevation groups with Group1 and Group2.
+
+.EXAMPLE
+Set-SafeguardAccountElevationGroup -AccountToEdit 123 -AssetPartition "Servers" -PrivilegeGroupMembershipList @()
+
+Clears the account's elevation-group list without changing other account properties.
+
+.LINK
+Edit-SafeguardAssetAccount
+
+.LINK
+Get-SafeguardAccountElevationGroup
+#>
+function Set-SafeguardAccountElevationGroup
+{
+    [CmdletBinding()]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$false)]
+        [object]$AssetPartition,
+        [Parameter(Mandatory=$false)]
+        [int]$AssetPartitionId = $null,
+        [Parameter(Mandatory=$false,Position=0)]
+        [object]$AssetToEdit,
+        [Parameter(Mandatory=$true,Position=1)]
+        [object]$AccountToEdit,
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
+        [ValidateNotNull()]
+        [string[]]$PrivilegeGroupMembershipList
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    Edit-SafeguardAssetAccount @PSBoundParameters
 }
 
 <#
