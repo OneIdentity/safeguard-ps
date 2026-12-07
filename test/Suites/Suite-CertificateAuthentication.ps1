@@ -51,10 +51,10 @@
             try { Uninstall-SafeguardTrustedCertificate -Insecure $Ctx.SuiteData['CaThumbprint'] } catch {}
         }
 
-        # Create a certificate-authenticated user linked to the user cert thumbprint
+        # Create a certificate-authenticated user from the user certificate object
         $user = New-SafeguardUser -Insecure -Provider certificate `
             -NewUserName $certUserName `
-            -Thumbprint $Context.SuiteData["UserCertThumbprint"] `
+            -CertificateObject $userCert `
             -NoPassword `
             -AdminRoles @("Auditor")
         $Context.SuiteData["CertUserId"] = $user.Id
@@ -62,6 +62,9 @@
             param($Ctx)
             try { Remove-SafeguardUser -Insecure $Ctx.SuiteData['CertUserId'] } catch {}
         }
+        $Context.SuiteData["UserCertObjectUsable"] = ($userCert.Handle -ne [IntPtr]::Zero -and
+            $userCert.HasPrivateKey -and $userCert.Thumbprint -eq $Context.SuiteData["UserCertThumbprint"])
+        $userCert.Dispose()
     }
 
     Execute = {
@@ -71,6 +74,16 @@
         $pfxFile = $Context.SuiteData["UserCertPfx"]
         $pfxPlainPassword = $Context.SuiteData["PfxPassword"]
         $pfxSecurePassword = ConvertTo-SecureString $pfxPlainPassword -AsPlainText -Force
+
+        Test-SgPsAssert "New-SafeguardUser -CertificateObject stores the certificate thumbprint" {
+            $readback = Get-SafeguardUser -Insecure $Context.SuiteData["CertUserId"]
+            $readback.PrimaryAuthenticationProvider.Id -eq -2 -and
+                $readback.PrimaryAuthenticationProvider.Identity -eq $Context.SuiteData["UserCertThumbprint"]
+        }
+
+        Test-SgPsAssert "New-SafeguardUser -CertificateObject leaves the caller's certificate usable" {
+            $Context.SuiteData["UserCertObjectUsable"] -eq $true
+        }
 
         # --- Connect-Safeguard with -CertificateFile and -CertificatePassword ---
         Test-SgPsAssert "Connect-Safeguard with CertificateFile and CertificatePassword returns token" {

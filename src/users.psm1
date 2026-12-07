@@ -649,7 +649,22 @@ SecureString containing the password.
 Do not promprt for a password for new local user
 
 .PARAMETER Thumbprint
-String containing a SHA-1 thumbprint of certificate to use for authentication.
+String containing a SHA-1 thumbprint of certificate to use for authentication.  Only used with
+the Certificate identity provider.  If no certificate input is supplied for a certificate user,
+you are prompted for a thumbprint.  Cannot be combined with CertificateFile or CertificateObject.
+
+.PARAMETER CertificateFile
+Path to a public certificate file (PEM or DER encoded, e.g. .pem, .cer, .crt) for the certificate
+user.  The SHA-1 thumbprint is derived from the certificate.  No private key is required; any
+private key in a PEM file is ignored.  The file must contain exactly one certificate.  PFX/PKCS#12
+files are not supported.  Only valid with the Certificate identity provider.  Cannot be combined
+with Thumbprint or CertificateObject.
+
+.PARAMETER CertificateObject
+An X509Certificate2 object for the certificate user.  The SHA-1 thumbprint is derived from the
+certificate.  No private key is required.  The object is not modified or disposed.  Only valid
+with the Certificate identity provider.  Cannot be combined with Thumbprint or CertificateFile.
+Alias: Certificate.
 
 .PARAMETER Identity
 String containing the identity used to authenticate an external federation user.
@@ -677,10 +692,23 @@ New-SafeguardUser local jsmith -AllowPersonalAccounts $true
 
 .EXAMPLE
 New-SafeguardUser "SecureIDx.com" jsmith -Identity jsmith@secureidx.com -FirstName John -LastName Smith
+
+.EXAMPLE
+New-SafeguardUser -Provider Certificate -NewUserName certuser -Thumbprint 45AB2B8D1F7C4F3C6E0B5E9A4D2C1B0A99887766
+
+.EXAMPLE
+New-SafeguardUser -Provider Certificate -NewUserName certuser -CertificateFile .\certuser.pem
+
+.EXAMPLE
+New-SafeguardUser -Provider Certificate -NewUserName certuser -CertificateFile .\certuser.cer
+
+.EXAMPLE
+$cert = Get-Item Cert:\CurrentUser\My\45AB2B8D1F7C4F3C6E0B5E9A4D2C1B0A99887766
+New-SafeguardUser -Provider Certificate -NewUserName certuser -Certificate $cert
 #>
 function New-SafeguardUser
 {
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName="Thumbprint")]
     Param(
         [Parameter(Mandatory=$false)]
         [string]$Appliance,
@@ -714,8 +742,15 @@ function New-SafeguardUser
         [SecureString]$Password,
         [Parameter(Mandatory=$false)]
         [switch]$NoPassword = $false,
-        [Parameter(Mandatory=$false)]
+        [Parameter(Mandatory=$false,ParameterSetName="Thumbprint")]
         [string]$Thumbprint,
+        [Parameter(Mandatory=$true,ParameterSetName="CertificateFile")]
+        [ValidateNotNullOrEmpty()]
+        [string]$CertificateFile,
+        [Parameter(Mandatory=$true,ParameterSetName="CertificateObject")]
+        [ValidateNotNull()]
+        [Alias("Certificate")]
+        [System.Security.Cryptography.X509Certificates.X509Certificate2]$CertificateObject,
         [Parameter(Mandatory=$false)]
         [string]$Identity,
         [Parameter(Mandatory=$false)]
@@ -724,6 +759,35 @@ function New-SafeguardUser
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    # Derive the thumbprint up front so invalid certificate input fails before anything is created
+    $local:UsingCertificateInput = ($PSCmdlet.ParameterSetName -ne "Thumbprint")
+    if ($PSCmdlet.ParameterSetName -eq "CertificateFile")
+    {
+        Import-Module -Name "$PSScriptRoot\ps-utilities.psm1" -Scope Local
+        $local:LoadedCertificate = (Import-PublicCertificateFile $CertificateFile)
+        try
+        {
+            $Thumbprint = $local:LoadedCertificate.Thumbprint
+        }
+        finally
+        {
+            # Reset() releases the certificate on all supported .NET versions
+            $local:LoadedCertificate.Reset()
+        }
+    }
+    elseif ($PSCmdlet.ParameterSetName -eq "CertificateObject")
+    {
+        if ($CertificateObject.Handle -eq [IntPtr]::Zero)
+        {
+            throw "CertificateObject does not contain a certificate"
+        }
+        $Thumbprint = $CertificateObject.Thumbprint
+    }
+    if ($local:UsingCertificateInput -and [string]::IsNullOrEmpty($Thumbprint))
+    {
+        throw "Unable to determine a thumbprint from the supplied certificate"
+    }
 
     $local:AllProviders = (Get-SafeguardIdentityProvider -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure)
     $local:LocalProviderId = ($AllProviders | Where-Object { $_.Name -eq "Local" }).Id
@@ -756,7 +820,13 @@ function New-SafeguardUser
         $local:ProviderResolved = ([int]$Provider)
     }
 
-    if ($local:ProviderResolved -eq $local:CertificateProviderId -and -not ($PSBoundParameters.ContainsKey("Thumbprint")))
+    if ($local:UsingCertificateInput -and $local:ProviderResolved -ne $local:CertificateProviderId)
+    {
+        throw "-$($PSCmdlet.ParameterSetName) can only be used with the Certificate identity provider"
+    }
+
+    if ($local:ProviderResolved -eq $local:CertificateProviderId -and -not $local:UsingCertificateInput -and
+        -not ($PSBoundParameters.ContainsKey("Thumbprint")))
     {
         $Thumbprint = (Read-Host "Thumbprint")
     }

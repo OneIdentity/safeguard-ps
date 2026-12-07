@@ -59,16 +59,18 @@
             try { Uninstall-SafeguardTrustedCertificate -Insecure $Ctx.SuiteData['IntThumbprint'] } catch {}
         }
 
-        # Create certificate user (auth provider -2 = Certificate)
-        $user = Invoke-SafeguardMethod -Insecure Core POST "Users" -Body @{
-            PrimaryAuthenticationProvider = @{
-                Id = -2
-                Identity = $Context.SuiteData["UserThumbprint"]
-            }
-            Name = $testUser
-        }
+        # Create certificate user from the DER-encoded public certificate
+        $user = New-SafeguardUser -Insecure -Provider Certificate -NewUserName $testUser `
+            -CertificateFile (Join-Path $certDir "UserCert.cer")
         $Context.SuiteData["UserId"] = $user.Id
         $Context.SuiteData["TestUser"] = $testUser
+        Register-SgPsTestCleanup -Description "Delete A2A user" -Action {
+            param($Ctx)
+            try { Remove-SafeguardUser -Insecure $Ctx.SuiteData['UserId'] } catch {}
+        }
+        if ((Get-SafeguardUser -Insecure $user.Id).PrimaryAuthenticationProvider.Identity -ne $Context.SuiteData["UserThumbprint"]) {
+            throw "Certificate user identity does not match the UserCert thumbprint"
+        }
 
         # Create asset and account for credential retrieval config
         $asset = New-SafeguardAsset -Insecure -DisplayName $testAsset `
@@ -88,10 +90,6 @@
         Register-SgPsTestCleanup -Description "Delete A2A asset" -Action {
             param($Ctx)
             try { Remove-SafeguardAsset -Insecure $Ctx.SuiteData['AssetId'] } catch {}
-        }
-        Register-SgPsTestCleanup -Description "Delete A2A user" -Action {
-            param($Ctx)
-            try { Remove-SafeguardUser -Insecure $Ctx.SuiteData['UserId'] } catch {}
         }
     }
 
