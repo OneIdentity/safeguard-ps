@@ -97,6 +97,7 @@ The framework provides:
 | **API** | `Invoke-SgPsApi` |
 | **Cleanup** | `Register-SgPsTestCleanup`, `Invoke-SgPsTestCleanup` |
 | **Assertions** | `Test-SgPsAssert`, `Test-SgPsAssertEqual`, `Test-SgPsAssertNotNull`, `Test-SgPsAssertContains`, `Test-SgPsAssertThrows`, `Test-SgPsSkip` |
+| **Paging** | `Test-SgPsDefaultListMatchesApi`, `Test-SgPsPagedListComplete` |
 | **Suite** | `Invoke-SgPsTestSuite` |
 | **Reporting** | `Write-SgPsTestReport`, `Export-SgPsTestReport` |
 | **Helpers** | `Remove-SgPsTestObject`, `Remove-SgPsStaleTestObject`, `Clear-SgPsStaleTestEnvironment` |

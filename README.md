@@ -258,6 +258,36 @@ Invoke-RestMethod : {"Code":60108,"Message":"Authorization is required for this 
 When you are finished, you can close the session or call the
 `Disconnect-Safeguard` cmdlet to invalidate and remove your access token.
 
+### Paging list results
+
+`Get-SafeguardUser`, `Get-SafeguardAsset`, `Get-SafeguardAssetAccount`, and
+`Get-SafeguardA2a` accept `-Page` (a zero-based index) and `-Limit` (a positive
+page size). Each call returns one page. Omitted options use the appliance
+defaults, as before. To continue a list, increment `-Page` and keep `-Limit` the
+same. Paging is only available when listing, not when looking up a single object.
+
+```powershell
+Get-SafeguardUser -Page 0 -Limit 50 -Fields Id,Name
+Get-SafeguardAsset -AssetPartition "Production" -Page 1 -Limit 50 -Fields Id,Name
+Get-SafeguardAssetAccount -AssetToGet "web01" -Page 0 -Limit 50 -Fields Id,Name
+Get-SafeguardA2a -Page 0 -Limit 50 -Fields Id,AppName
+```
+
+`Get-SafeguardA2a -Fields` also works for individual registrations, for example
+`Get-SafeguardA2a "Ticket System" -Fields Id,AppName`.
+
+To read a complete list, request pages until the appliance returns an empty
+page. Assign the result directly: wrapping the call in `@(...)` can count an
+empty array returned by the module as one pipeline item.
+
+```powershell
+for ($page = 0; ; $page++) {
+    $users = Get-SafeguardUser -Page $page -Limit 50 -Fields Id,Name
+    if ($users.Count -eq 0) { break }
+    $users
+}
+```
+
 ## Discover Available cmdlets
 
 Use the `Get-SafeguardCommand` to see what is available from the module.

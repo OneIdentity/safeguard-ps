@@ -338,6 +338,33 @@
             }
             $reg2.AppName -eq $testA2a2
         }
+        Test-SgPsAssert "Get-SafeguardA2a pages registrations with field projection" {
+            $first = @(Get-SafeguardA2a -Insecure -Page 0 -Limit 1 -Fields Id,AppName)
+            $second = @(Get-SafeguardA2a -Insecure -Page 1 -Limit 1 -Fields Id,AppName)
+            $first.Count -eq 1 -and $second.Count -eq 1 -and $null -ne $first[0].Id -and
+                $null -ne $second[0].Id -and $first[0].Id -ne $second[0].Id -and
+                $second[0].AppName -and $null -eq $second[0].PSObject.Properties["Description"]
+        }
+
+        Test-SgPsAssert "Get-SafeguardA2a without paging matches the appliance default list" {
+            Test-SgPsDefaultListMatchesApi -RelativeUrl A2ARegistrations -GetDefault { Get-SafeguardA2a -Insecure -Fields Id }
+        }
+
+        Test-SgPsAssert "Get-SafeguardA2a paging loop returns every registration exactly once" {
+            Test-SgPsPagedListComplete -RelativeUrl A2ARegistrations -GetPage {
+                param($Page, $Limit) Get-SafeguardA2a -Insecure -Page $Page -Limit $Limit -Fields Id }
+        }
+
+        Test-SgPsAssert "Get-SafeguardA2a projects fields for a registration resolved by name" {
+            $reg = Get-SafeguardA2a -Insecure $testA2a2 -Fields Id,AppName
+            $reg.Id -eq $Context.SuiteData["A2a2Id"] -and $reg.AppName -eq $testA2a2 -and
+                $null -eq $reg.PSObject.Properties["Description"]
+        }
+
+        Test-SgPsAssertThrows "Get-SafeguardA2a rejects paging for a single registration" {
+            Get-SafeguardA2a -Insecure -A2aToGet $testA2a2 -Limit 1
+        } -ExpectedMessage "Parameter set cannot be resolved"
+
         Test-SgPsAssert "New-SafeguardA2a persists explicitly false flags" {
             $reg = Get-SafeguardA2a -Insecure $Context.SuiteData["A2a2Id"]
             $false -eq $reg.BidirectionalEnabled -and $false -eq $reg.Disabled

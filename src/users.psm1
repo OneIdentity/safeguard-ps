@@ -1,4 +1,4 @@
-﻿<# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
+<# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
 # Helpers
 function Resolve-SafeguardUserObject
 {
@@ -437,6 +437,12 @@ two nonempty parts; use an ID or user object for names containing backslashes.
 .PARAMETER Fields
 An array of the user property names to return.
 
+.PARAMETER Page
+Zero-based page index for listing users. Omit to use the appliance default.
+
+.PARAMETER Limit
+Maximum number of users per page. Must be positive. Omit to use the appliance default.
+
 .INPUTS
 None.
 
@@ -451,10 +457,13 @@ Get-SafeguardUser petrsnd -Fields IdentityProviderId,Id,Name
 
 .EXAMPLE
 Get-SafeguardUser 123
+
+.EXAMPLE
+Get-SafeguardUser -Page 1 -Limit 50 -Fields Id,Name
 #>
 function Get-SafeguardUser
 {
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName="List")]
     Param(
         [Parameter(Mandatory=$false)]
         [string]$Appliance,
@@ -462,20 +471,23 @@ function Get-SafeguardUser
         [object]$AccessToken,
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
-        [Parameter(Mandatory=$false,Position=0)]
+        [Parameter(Mandatory=$true,Position=0,ParameterSetName="ByUser")]
         [object]$UserToGet,
         [Parameter(Mandatory=$false)]
-        [string[]]$Fields
+        [string[]]$Fields,
+        [Parameter(ParameterSetName="List")]
+        [ValidateRange(0,2147483647)]
+        [int]$Page,
+        [Parameter(ParameterSetName="List")]
+        [ValidateRange(1,2147483647)]
+        [int]$Limit
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    $local:Parameters = $null
-    if ($Fields)
-    {
-        $local:Parameters = @{ fields = ($Fields -join ",")}
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function New-SafeguardListQueryParameter
+    $local:Parameters = (New-SafeguardListQueryParameter $PSBoundParameters)
 
     if ($PSBoundParameters.ContainsKey("UserToGet"))
     {
