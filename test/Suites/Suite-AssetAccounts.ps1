@@ -1,6 +1,6 @@
 @{
     Name        = "Asset Account Management"
-    Description = "Tests asset account CRUD, password management, enable/disable operations"
+    Description = "Tests asset account CRUD, password management, enable/disable operations, and partition-scoped resolution"
     Tags        = @("accounts", "core")
 
     Setup = {
@@ -11,11 +11,17 @@
         $testAccount = "${prefix}_Account1"
         $testAccount2 = "${prefix}_Account2"
         $testPassword = "AcctTest1234!abcXYZ"
+        $scopedPartition = "${prefix}_ScopedPartition"
+        $scopedAsset = "${prefix}_ScopedAsset"
+        $scopedAccount = "${prefix}_ScopedAccount"
 
         # Pre-cleanup (accounts before assets due to dependency)
         Remove-SgPsStaleTestObject -Collection "AssetAccounts" -Name $testAccount
         Remove-SgPsStaleTestObject -Collection "AssetAccounts" -Name $testAccount2
         Remove-SgPsStaleTestObject -Collection "Assets" -Name $testAsset
+        Remove-SgPsStaleTestObject -Collection "AssetAccounts" -Name $scopedAccount
+        Remove-SgPsStaleTestObject -Collection "Assets" -Name $scopedAsset
+        Remove-SgPsStaleTestObject -Collection "AssetPartitions" -Name $scopedPartition
 
         # Create a parent asset for account tests
         $asset = New-SafeguardAsset -Insecure -DisplayName $testAsset `
@@ -32,6 +38,36 @@
         $Context.SuiteData["TestAccount"] = $testAccount
         $Context.SuiteData["TestAccount2"] = $testAccount2
         $Context.SuiteData["TestPassword"] = $testPassword
+
+        $partition = New-SafeguardAssetPartition -Insecure -Name $scopedPartition
+        $Context.SuiteData["ScopedPartitionId"] = $partition.Id
+        $Context.SuiteData["ScopedPartitionName"] = $partition.Name
+        Register-SgPsTestCleanup -Description "Delete partition-scoped test partition" -Action {
+            param($Ctx)
+            Remove-SafeguardAssetPartition -Insecure $Ctx.SuiteData["ScopedPartitionId"] | Out-Null
+        }
+
+        $asset = New-SafeguardAsset -Insecure -DisplayName $scopedAsset `
+            -AssetPartitionId $partition.Id -Platform 521 -NetworkAddress "10.0.1.101" `
+            -ServiceAccountCredentialType "None" -NoSshHostKeyDiscovery
+        $Context.SuiteData["ScopedAssetId"] = $asset.Id
+        $Context.SuiteData["ScopedAssetName"] = $asset.Name
+        Register-SgPsTestCleanup -Description "Delete partition-scoped test asset" -Action {
+            param($Ctx)
+            Remove-SafeguardAsset -Insecure $Ctx.SuiteData["ScopedAssetId"] | Out-Null
+        }
+
+        $account = New-SafeguardAssetAccount -Insecure -ParentAsset $asset.Id `
+            -AssetPartitionId $partition.Id -NewAccountName $scopedAccount `
+            -Description "Partition-scoped test account"
+        $Context.SuiteData["ScopedAccountId"] = $account.Id
+        $Context.SuiteData["ScopedAccountName"] = $account.Name
+        Register-SgPsTestCleanup -Description "Delete partition-scoped test account" -Action {
+            param($Ctx)
+            Remove-SafeguardAssetAccount -Insecure -AccountToDelete $Ctx.SuiteData["ScopedAccountId"] | Out-Null
+        }
+        $account.Disabled = $true
+        Edit-SafeguardAssetAccount -Insecure -AccountObject $account | Out-Null
     }
 
     Execute = {
@@ -175,6 +211,53 @@
             } catch {}
             -not $found
         }
+
+        $scopedAccountId = $Context.SuiteData["ScopedAccountId"]
+        $scopedAccountName = $Context.SuiteData["ScopedAccountName"]
+        $scopedAssetId = $Context.SuiteData["ScopedAssetId"]
+        $partitionId = $Context.SuiteData["ScopedPartitionId"]
+        $partitionName = $Context.SuiteData["ScopedPartitionName"]
+
+        # --- Partition-scoped account resolution ---
+        foreach ($case in @(
+            @{ Label = "account ID and partition ID"; Arguments = @{ AccountToGet = $scopedAccountId; AssetPartitionId = $partitionId } }
+            @{ Label = "account ID and partition name"; Arguments = @{ AccountToGet = $scopedAccountId; AssetPartition = $partitionName } }
+            @{ Label = "asset ID, account ID and partition ID"; Arguments = @{ AssetToGet = $scopedAssetId; AccountToGet = $scopedAccountId; AssetPartitionId = $partitionId } }
+            @{ Label = "account name and partition ID"; Arguments = @{ AccountToGet = $scopedAccountName; AssetPartitionId = $partitionId } }
+        )) {
+            $arguments = $case.Arguments
+            Test-SgPsAssert "Get-SafeguardAssetAccount resolves in a partition by $($case.Label)" {
+                $account = Get-SafeguardAssetAccount -Insecure @arguments
+                $account.Id -eq $scopedAccountId -and $account.Name -eq $scopedAccountName
+            }
+        }
+        Test-SgPsAssert "Get-SafeguardAssetAccount resolves an account ID in the current partition" {
+            Enter-SafeguardAssetPartition -Insecure $partitionId
+            try {
+                (Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId).Id -eq $scopedAccountId
+            } finally {
+                Exit-SafeguardAssetPartition
+            }
+        }
+        Test-SgPsAssert "Edit-SafeguardAssetAccount resolves in a partition by account name" {
+            $updated = Edit-SafeguardAssetAccount -Insecure -AccountToEdit $scopedAccountName `
+                -AssetPartitionId $partitionId -Description "Partition resolver test"
+            $restored = Edit-SafeguardAssetAccount -Insecure -AccountToEdit $scopedAccountId `
+                -AssetPartitionId $partitionId -Description "Partition-scoped test account"
+            $updated.Description -eq "Partition resolver test" -and $restored.Description -eq "Partition-scoped test account"
+        }
+        Test-SgPsAssertThrows "Get-SafeguardAssetAccount rejects an account ID from another partition" {
+            $null = Get-SafeguardAssetAccount -Insecure -AccountToGet $Context.SuiteData["AccountId"] `
+                -AssetPartitionId $partitionId
+        } -ExpectedMessage "Unable to find account matching"
+        Test-SgPsAssertThrows "Get-SafeguardAssetAccount rejects an account ID outside the current partition" {
+            Enter-SafeguardAssetPartition -Insecure $partitionId
+            try {
+                $null = Get-SafeguardAssetAccount -Insecure -AccountToGet $Context.SuiteData["AccountId"]
+            } finally {
+                Exit-SafeguardAssetPartition
+            }
+        } -ExpectedMessage "Unable to find account matching"
     }
 
     Cleanup = {
