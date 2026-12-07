@@ -9,14 +9,20 @@
         $prefix = $Context.TestPrefix
         $testUser = "${prefix}_User1"
         $testUser2 = "${prefix}_User2"
+        $testUser2Renamed = "${prefix}_User2Renamed"
+        $testCertUser = "${prefix}_CertUser"
         $testPassword = "Test1234!abcXYZ"
 
         # Pre-cleanup: remove stale objects from previous failed runs
         Remove-SgPsStaleTestObject -Collection "Users" -Name $testUser
         Remove-SgPsStaleTestObject -Collection "Users" -Name $testUser2
+        Remove-SgPsStaleTestObject -Collection "Users" -Name $testUser2Renamed
+        Remove-SgPsStaleTestObject -Collection "Users" -Name $testCertUser
 
         $Context.SuiteData["TestUser"] = $testUser
         $Context.SuiteData["TestUser2"] = $testUser2
+        $Context.SuiteData["TestUser2Renamed"] = $testUser2Renamed
+        $Context.SuiteData["TestCertUser"] = $testCertUser
         $Context.SuiteData["TestPassword"] = $testPassword
     }
 
@@ -25,6 +31,8 @@
 
         $testUser = $Context.SuiteData["TestUser"]
         $testUser2 = $Context.SuiteData["TestUser2"]
+        $testUser2Renamed = $Context.SuiteData["TestUser2Renamed"]
+        $testCertUser = $Context.SuiteData["TestCertUser"]
         $testPassword = $Context.SuiteData["TestPassword"]
 
         # --- Get-SafeguardUser (list all) ---
@@ -128,6 +136,71 @@
             $readback.Description -eq "Pipeline edit"
         }
 
+        # --- AllowPersonalAccounts ---
+        Test-SgPsAssert "New-SafeguardUser without -AllowPersonalAccounts leaves it disabled" {
+            (Get-SafeguardUser -Insecure $Context.SuiteData["UserId"]).AllowPersonalAccounts -eq $false
+        }
+        Test-SgPsAssert "Edit-SafeguardUser -AllowPersonalAccounts `$true enables personal accounts" {
+            $edited = Edit-SafeguardUser -Insecure $Context.SuiteData["UserId"] -AllowPersonalAccounts $true
+            $readback = Get-SafeguardUser -Insecure $Context.SuiteData["UserId"]
+            $edited.AllowPersonalAccounts -eq $true -and $readback.AllowPersonalAccounts -eq $true
+        }
+        Test-SgPsAssert "Edit-SafeguardUser without -AllowPersonalAccounts preserves the setting" {
+            Edit-SafeguardUser -Insecure $Context.SuiteData["UserId"] -Description "Preserve personal accounts" | Out-Null
+            $readback = Get-SafeguardUser -Insecure $Context.SuiteData["UserId"]
+            $readback.AllowPersonalAccounts -eq $true -and $readback.Description -eq "Preserve personal accounts"
+        }
+        Test-SgPsAssert "Edit-SafeguardUser with UserObject preserves AllowPersonalAccounts" {
+            $user = Get-SafeguardUser -Insecure $Context.SuiteData["UserId"]
+            $user.Description = "Object edit preserves personal accounts"
+            Edit-SafeguardUser -Insecure -UserObject $user | Out-Null
+            (Get-SafeguardUser -Insecure $Context.SuiteData["UserId"]).AllowPersonalAccounts -eq $true
+        }
+        Test-SgPsAssert "Edit-SafeguardUser -AllowPersonalAccounts `$false disables personal accounts" {
+            Edit-SafeguardUser -Insecure $Context.SuiteData["UserId"] -AllowPersonalAccounts $false | Out-Null
+            (Get-SafeguardUser -Insecure $Context.SuiteData["UserId"]).AllowPersonalAccounts -eq $false
+        }
+        Test-SgPsAssertThrows "Edit-SafeguardUser rejects a non-boolean -AllowPersonalAccounts value" {
+            Edit-SafeguardUser -Insecure $Context.SuiteData["UserId"] -AllowPersonalAccounts "yes"
+        } -ExpectedMessage "AllowPersonalAccounts"
+        Test-SgPsAssertThrows "Edit-SafeguardUser rejects -AllowPersonalAccounts with -UserObject" {
+            $user = Get-SafeguardUser -Insecure $Context.SuiteData["UserId"]
+            Edit-SafeguardUser -Insecure -UserObject $user -AllowPersonalAccounts $true
+        } -ExpectedMessage "Parameter set cannot be resolved"
+
+        # --- Edit-SafeguardUser admin roles ---
+        Test-SgPsAssert "Edit-SafeguardUser -AdminRoles replaces admin roles" {
+            # The user was created with Auditor (which the appliance expands to include sub-auditor roles).
+            Edit-SafeguardUser -Insecure $Context.SuiteData["UserId"] -AdminRoles "AssetAdmin" | Out-Null
+            $roles = @((Get-SafeguardUser -Insecure $Context.SuiteData["UserId"]).AdminRoles)
+            $roles -contains "AssetAdmin" -and $roles -notcontains "Auditor"
+        }
+        Test-SgPsAssertThrows "Edit-SafeguardUser rejects an unknown admin role" {
+            Edit-SafeguardUser -Insecure $Context.SuiteData["UserId"] -AdminRoles "NotARole"
+        } -ExpectedMessage "parameter 'AdminRoles'"
+        Test-SgPsAssertThrows "Edit-SafeguardUser rejects an unknown user" {
+            Edit-SafeguardUser -Insecure "${testUser}_DoesNotExist" -Description "x"
+        } -ExpectedMessage "Unable to find user"
+
+        # --- Certificate user with AllowPersonalAccounts ---
+        Test-SgPsAssert "New-SafeguardUser creates a certificate user with -AllowPersonalAccounts `$true" {
+            # The thumbprint does not need a matching certificate to create the user.
+            $thumbprint = "45AB2B8D1F7C4F3C6E0B5E9A4D2C1B0A99887766"
+            $certUser = New-SafeguardUser -Insecure -Provider Certificate -NewUserName $testCertUser `
+                -Thumbprint $thumbprint -AllowPersonalAccounts $true
+            $Context.SuiteData["CertUserId"] = $certUser.Id
+
+            Register-SgPsTestCleanup -Description "Delete test user $testCertUser" -Action {
+                param($Ctx)
+                try { Remove-SafeguardUser -Insecure $Ctx.SuiteData['CertUserId'] } catch {}
+            }
+
+            $readback = Get-SafeguardUser -Insecure $certUser.Id
+            $readback.AllowPersonalAccounts -eq $true -and
+                $readback.PrimaryAuthenticationProvider.Id -eq -2 -and
+                $readback.PrimaryAuthenticationProvider.Identity -eq $thumbprint
+        }
+
         # --- Find-SafeguardUser ---
         Test-SgPsAssert "Find-SafeguardUser by search string" {
             $results = Find-SafeguardUser -Insecure $testUser
@@ -154,6 +227,25 @@
             $null -ne $token
         }
 
+        # --- User preferences ---
+        Test-SgPsAssert "Set-SafeguardUserPreference sets a preference" {
+            $pref = Set-SafeguardUserPreference -Insecure $Context.SuiteData["UserId"] `
+                settings.myrequests.show_launch_button "false"
+            $pref.Name -eq "settings.myrequests.show_launch_button" -and $pref.Value -eq "false"
+        }
+        Test-SgPsAssert "Get-SafeguardUserPreference reads the preference back" {
+            $pref = Get-SafeguardUserPreference -Insecure $testUser settings.myrequests.show_launch_button
+            $pref.Value -eq "false"
+        }
+        Test-SgPsAssert "Remove-SafeguardUserPreference removes the preference" {
+            Remove-SafeguardUserPreference -Insecure $Context.SuiteData["UserId"] settings.myrequests.show_launch_button
+            $found = $true
+            try {
+                $null = Get-SafeguardUserPreference -Insecure $Context.SuiteData["UserId"] settings.myrequests.show_launch_button
+            } catch { $found = $false }
+            -not $found
+        }
+
         # --- Disable-SafeguardUser ---
         Test-SgPsAssert "Disable-SafeguardUser disables a user" {
             $result = Disable-SafeguardUser -Insecure $Context.SuiteData["UserId"]
@@ -165,6 +257,9 @@
             $result = Enable-SafeguardUser -Insecure $Context.SuiteData["UserId"]
             $result.Disabled -eq $false
         }
+        Test-SgPsAssertThrows "Disable-SafeguardUser rejects an unknown user" {
+            Disable-SafeguardUser -Insecure "${testUser}_DoesNotExist"
+        } -ExpectedMessage "Unable to find user"
 
         # --- New-SafeguardUser with -NoPassword ---
         Test-SgPsAssert "New-SafeguardUser with -NoPassword" {
@@ -210,7 +305,20 @@
             Get-SafeguardUser -Insecure "Local\"
         } -ExpectedMessage "expected format"
 
+        # --- Rename-SafeguardUser ---
+        Test-SgPsAssert "Rename-SafeguardUser renames a user" {
+            Rename-SafeguardUser -Insecure $Context.SuiteData["User2Id"] $testUser2Renamed | Out-Null
+            $readback = Get-SafeguardUser -Insecure $Context.SuiteData["User2Id"]
+            $readback.Name -eq $testUser2Renamed -and (Get-SafeguardUser -Insecure $testUser2Renamed).Id -eq $readback.Id
+        }
+        Test-SgPsAssertThrows "Rename-SafeguardUser rejects an unknown user" {
+            Rename-SafeguardUser -Insecure "${testUser}_DoesNotExist" "${testUser}_Other"
+        } -ExpectedMessage "Unable to find user"
+
         # --- Remove-SafeguardUser ---
+        Test-SgPsAssertThrows "Remove-SafeguardUser rejects an unknown user" {
+            Remove-SafeguardUser -Insecure "${testUser}_DoesNotExist"
+        } -ExpectedMessage "Unable to find user"
         Test-SgPsAssert "Remove-SafeguardUser deletes a user" {
             Remove-SafeguardUser -Insecure $Context.SuiteData["User2Id"]
             # Verify the user is gone
