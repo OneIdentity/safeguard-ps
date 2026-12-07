@@ -1,6 +1,6 @@
 variables:
   - name: version
-    value: "8.5.0"
+    value: "9.0.0"
   - name: isTagBuild
     value: ${{ startsWith(variables['Build.SourceBranch'], 'refs/tags/') }}
   - name: isPrerelease
