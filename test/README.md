@@ -176,7 +176,7 @@ Register-SgPsTestCleanup -Description "Delete test user" -Action {
 | **Data Types** | 8 | safeguard-ps.psm1 | Platforms, timezones, transfer protocols, providers |
 | **Management Shell** | 4 | safeguard-ps.psm1 | Get-SafeguardCommand, Get-SafeguardBanner |
 | **Asset Management** | 11 | assets.psm1 | Asset CRUD, search, edit |
-| **Asset Accounts** | 14 | assets.psm1 | Account CRUD, password, enable/disable, search |
+| **Asset Accounts** | 25 | assets.psm1 | Account CRUD, password, enable/disable, search; partition-scoped account resolution |
 | **Asset Partitions** | 13 | assetpartitions.psm1 | Partition CRUD, owners, enter/exit context |
 | **Tags** | 14 | tags.psm1 | Tag CRUD, asset/account tagging |
 | **User Groups** | 38 | groups.psm1 | Group CRUD, membership, directory sync options (16 directory-conditional) |

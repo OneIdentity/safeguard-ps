@@ -261,8 +261,14 @@ function Resolve-SafeguardAssetAccountId
     {
         if ($AssetPartitionId)
         {
+            # AssetPartitionId is not a filterable account property, so partition membership is checked via the partition path
             $local:Accounts = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ filter = "Id eq $Account and AssetPartitionId eq $AssetPartitionId"; fields = "Id" })
+                                 -Parameters @{ filter = "Id eq $Account"; fields = "Id" })
+            if ($local:Accounts -and $AssetId)
+            {
+                $local:Accounts = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET `
+                                     "AssetPartitions/$AssetPartitionId/Accounts" -Parameters @{ filter = "Id eq $Account"; fields = "Id" })
+            }
             if (-not $local:Accounts)
             {
                 throw "Unable to find account matching '$Account'$($local:ErrMsgSuffix)"
