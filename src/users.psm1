@@ -656,6 +656,10 @@ String containing the identity used to authenticate an external federation user.
 This must match the name claim value returned by the external STS (typically the
 user's email address).  Required when the provider is an external federation provider.
 
+.PARAMETER AllowPersonalAccounts
+A boolean indicating whether the user may use the Workforce Password Vault (personal accounts).
+When omitted, the appliance default (false) is used.
+
 .INPUTS
 None.
 
@@ -667,6 +671,9 @@ New-SafeguardUser -AccessToken $token -Appliance 10.5.32.54 -Insecure
 
 .EXAMPLE
 New-SafeguardUser local petrsnd -AdminRoles 'AssetAdmin','ApplianceAdmin'
+
+.EXAMPLE
+New-SafeguardUser local jsmith -AllowPersonalAccounts $true
 
 .EXAMPLE
 New-SafeguardUser "SecureIDx.com" jsmith -Identity jsmith@secureidx.com -FirstName John -LastName Smith
@@ -710,7 +717,9 @@ function New-SafeguardUser
         [Parameter(Mandatory=$false)]
         [string]$Thumbprint,
         [Parameter(Mandatory=$false)]
-        [string]$Identity
+        [string]$Identity,
+        [Parameter(Mandatory=$false)]
+        [bool]$AllowPersonalAccounts
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -795,6 +804,7 @@ function New-SafeguardUser
         if ($PSBoundParameters.ContainsKey("EmailAddress")) { $local:Body.EmailAddress = $EmailAddress }
         if ($PSBoundParameters.ContainsKey("WorkPhone")) { $local:Body.WorkPhone = $WorkPhone }
         if ($PSBoundParameters.ContainsKey("MobilePhone")) { $local:Body.MobilePhone = $MobilePhone }
+        if ($PSBoundParameters.ContainsKey("AllowPersonalAccounts")) { $local:Body.AllowPersonalAccounts = $AllowPersonalAccounts }
         if ($local:ProviderResolved -eq $local:CertificateProviderId)
         {
             $local:Body.PrimaryAuthenticationProvider.Identity = $Thumbprint
@@ -834,6 +844,7 @@ function New-SafeguardUser
         if ($PSBoundParameters.ContainsKey("EmailAddress")) { $local:Body.EmailAddress = $EmailAddress }
         if ($PSBoundParameters.ContainsKey("WorkPhone")) { $local:Body.WorkPhone = $WorkPhone }
         if ($PSBoundParameters.ContainsKey("MobilePhone")) { $local:Body.MobilePhone = $MobilePhone }
+        if ($PSBoundParameters.ContainsKey("AllowPersonalAccounts")) { $local:Body.AllowPersonalAccounts = $AllowPersonalAccounts }
         Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core POST Users -Body $local:Body
     }
     else
@@ -848,12 +859,14 @@ function New-SafeguardUser
             $DomainName = (Read-Host "DomainName")
         }
         # For directory accounts, lots of attributes are mapped from the directory
-        Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core POST Users -Body @{
+        $local:Body = @{
             PrimaryAuthenticationProvider = @{ Id = $local:ProviderResolved };
             Name = $NewUserName;
             AdminRoles = $AdminRoles;
             DirectoryProperties = @{ DomainName = $DomainName }
         }
+        if ($PSBoundParameters.ContainsKey("AllowPersonalAccounts")) { $local:Body.AllowPersonalAccounts = $AllowPersonalAccounts }
+        Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core POST Users -Body $local:Body
     }
 }
 
@@ -1043,6 +1056,10 @@ An object containing the existing user with desired properties set.
 .PARAMETER AuthProvider
 A string containing the name of the authentication provider to set as the primary authentication provider.
 
+.PARAMETER AllowPersonalAccounts
+A boolean indicating whether the user may use the Workforce Password Vault (personal accounts).
+When omitted, the current setting is preserved.
+
 .INPUTS
 None.
 
@@ -1054,6 +1071,9 @@ Edit-SafeguardUser -AccessToken $token -Appliance 10.5.32.54 -Insecure
 
 .EXAMPLE
 Edit-SafeguardUser petrsnd -AdminRoles 'AssetAdmin','ApplianceAdmin' -FirstName 'Dan'
+
+.EXAMPLE
+Edit-SafeguardUser petrsnd -AllowPersonalAccounts $false
 
 .EXAMPLE
 Edit-SafeguardUser -UserObject $obj
@@ -1088,6 +1108,8 @@ function Edit-SafeguardUser
         [ValidateSet('GlobalAdmin','DirectoryAdmin','Auditor','ApplicationAuditor','SystemAuditor','AssetAdmin','ApplianceAdmin',
                      'PolicyAdmin','UserAdmin','HelpdeskAdmin','OperationsAdmin','All',IgnoreCase=$true)]
         [string[]]$AdminRoles = $null,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [bool]$AllowPersonalAccounts,
         [Parameter(ParameterSetName="Object",Mandatory=$false,ValueFromPipeline=$true)]
         [object]$UserObject
     )
@@ -1124,6 +1146,7 @@ function Edit-SafeguardUser
             if ($PSBoundParameters.ContainsKey("EmailAddress")) { $UserObject.EmailAddress = $EmailAddress }
             if ($PSBoundParameters.ContainsKey("WorkPhone")) { $UserObject.WorkPhone = $WorkPhone }
             if ($PSBoundParameters.ContainsKey("MobilePhone")) { $UserObject.MobilePhone = $MobilePhone }
+            if ($PSBoundParameters.ContainsKey("AllowPersonalAccounts")) { $UserObject.AllowPersonalAccounts = $AllowPersonalAccounts }
             if ($PSBoundParameters.ContainsKey("AuthProvider"))
             {
                 $local:ResolvedProvider = (Get-SafeguardAuthenticationProvider -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $AuthProvider)[0]
