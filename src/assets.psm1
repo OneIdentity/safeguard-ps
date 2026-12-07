@@ -843,6 +843,10 @@ A string containing the privilege elevation command, ex. sudo.
 An integer containing the ID of an account discovery schedule or a string containing the name.
 When specified, the new asset will be assigned to this discovery schedule.
 
+.PARAMETER DomainController
+An array of domain controller DNS names or IP addresses for an Active Directory asset.
+If omitted, Safeguard uses DNS to discover domain controllers.
+
 .INPUTS
 None.
 
@@ -916,7 +920,10 @@ function New-SafeguardAsset
         [Parameter(Mandatory=$false,ParameterSetName="Asset")]
         [string]$PrivilegeElevationCommand,
         [Parameter(Mandatory=$false)]
-        [object]$AccountDiscoverySchedule
+        [object]$AccountDiscoverySchedule,
+        [Parameter(Mandatory=$false)]
+        [ValidateNotNullOrEmpty()]
+        [string[]]$DomainController
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -1048,6 +1055,12 @@ function New-SafeguardAsset
     }
 
     $local:DirectoryAssetProperties = @{ }
+    if ($PSBoundParameters.ContainsKey("DomainController"))
+    {
+        $local:DirectoryAssetProperties.DomainControllers = @($DomainController | ForEach-Object {
+            @{ NetworkAddress = $_; ServerType = "DomainController" }
+        })
+    }
     if ($PSBoundParameters.ContainsKey("ServiceAccountDomainName"))
     {
         $local:DirectoryAssetProperties.DomainName = $ServiceAccountDomainName
