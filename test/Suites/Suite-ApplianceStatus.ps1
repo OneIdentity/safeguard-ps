@@ -58,6 +58,92 @@
             $null -ne $state
         }
 
+        # --- Get-SafeguardClusterHealth ---
+        $members = @(Invoke-SafeguardMethod -Insecure Core GET "Cluster/Members")
+        $Context.SuiteData["ClusterMembers"] = $members
+
+        Test-SgPsAssert "Get-SafeguardClusterHealth returns one health object per member matching the API" {
+            $list = @(Get-SafeguardClusterHealth -Insecure)
+            if ($list.Count -ne $members.Count -or $list.Count -lt 1) { return $false }
+            foreach ($item in $list) {
+                if ($item.GetType().FullName -like "Microsoft.PowerShell.Commands.Internal.Format.*") { return $false }
+                if ($item.PSObject.TypeNames[0] -ne "Safeguard.ClusterHealth") { return $false }
+            }
+            $expected = @($members | ForEach-Object { $_.Health.ApplianceId }) | Sort-Object
+            $actual = @($list | ForEach-Object { $_.ApplianceId }) | Sort-Object
+            (Compare-Object $expected $actual).Count -eq 0
+        }
+
+        Test-SgPsAssert "Get-SafeguardClusterHealth properties are directly accessible" {
+            $health = @(Get-SafeguardClusterHealth -Insecure)[0]
+            $member = $members | Where-Object { $_.Health.ApplianceId -eq $health.ApplianceId }
+            $null -ne $health.AccessWorkflow -and $health.AccessWorkflow.Status -eq $member.Health.AccessWorkflow.Status
+        }
+
+        Test-SgPsAssert "Get-SafeguardClusterHealth -Member returns that member's health object" {
+            $member = $members[0]
+            $health = @(Get-SafeguardClusterHealth -Insecure -Member $member.Id)
+            $health.Count -eq 1 -and $health[0].ApplianceId -eq $member.Health.ApplianceId -and
+                $health[0].PSObject.TypeNames[0] -eq "Safeguard.ClusterHealth"
+        }
+
+        foreach ($category in @("AuditLog", "ClusterCommunication", "ClusterConnectivity", "AccessWorkflow",
+                                "PolicyData", "ResourceUsage", "SessionsModule", "HardwareSecurityModule")) {
+            Test-SgPsAssert "Get-SafeguardClusterHealth -Category $category returns status objects matching the API" {
+                $expected = @($members | ForEach-Object { $_.Health.$category } | Where-Object { $null -ne $_ })
+                $actual = @(Get-SafeguardClusterHealth -Insecure -Category $category)
+                if ($expected.Count -lt 1 -or $actual.Count -ne $expected.Count) { return $false }
+                for ($i = 0; $i -lt $actual.Count; $i++) {
+                    if ($actual[$i].PSObject.TypeNames[0] -ne "Safeguard.ClusterHealthStatus") { return $false }
+                    if ($actual[$i].Status -ne $expected[$i].Status) { return $false }
+                }
+                $true
+            }
+        }
+
+        Test-SgPsAssert "Get-SafeguardClusterHealth -Category SessionModule is an alias for SessionsModule" {
+            $alias = @(Get-SafeguardClusterHealth -Insecure -Category SessionModule)
+            $actual = @(Get-SafeguardClusterHealth -Insecure -Category SessionsModule)
+            $alias.Count -ge 1 -and $alias.Count -eq $actual.Count -and
+                (Compare-Object @($alias.Status) @($actual.Status)).Count -eq 0
+        }
+
+        Test-SgPsAssert "Get-SafeguardClusterHealth -Category NodeConnectivity returns node objects matching the API" {
+            $expected = @($members | ForEach-Object { $_.Health.ClusterConnectivity.NodeConnectivity } | Where-Object { $null -ne $_ })
+            $actual = @(Get-SafeguardClusterHealth -Insecure -Category NodeConnectivity)
+            if ($actual.Count -ne $expected.Count) { return $false }
+            foreach ($node in $actual) {
+                if ($node.PSObject.TypeNames[0] -ne "Safeguard.ClusterNodeConnectivity") { return $false }
+                if ($null -eq $node.PSObject.Properties["IsReachable"]) { return $false }
+            }
+            $true
+        }
+
+        Test-SgPsAssert "Get-SafeguardClusterHealth keeps list-style console output" {
+            $full = Get-SafeguardClusterHealth -Insecure -Member $members[0].Id | Out-String
+            $category = Get-SafeguardClusterHealth -Insecure -Member $members[0].Id -Category AuditLog | Out-String
+            $full -match '(?m)^ApplianceId\s+:' -and $full -match '(?m)^AccessWorkflow\s+:' -and
+                $category -match '(?m)^Status\s+:' -and $category -match '(?m)^ErrorCode\s+:'
+        }
+
+        Test-SgPsAssert "Get-SafeguardClusterHealth rejects an unknown category" {
+            try {
+                $null = Get-SafeguardClusterHealth -Insecure -Category NotACategory
+                $false
+            }
+            catch {
+                $_.FullyQualifiedErrorId -like "ParameterArgumentValidationError*"
+            }
+        }
+
+        Test-SgPsAssert "Get-SafeguardClusterHealth fails for an unknown member" {
+            try {
+                $null = Get-SafeguardClusterHealth -Insecure -Member "$($Context.TestPrefix)_NoSuchMember"
+                $false
+            }
+            catch { $true }
+        }
+
         # --- Get-SafeguardApplianceUptime ---
         Test-SgPsAssert "Get-SafeguardApplianceUptime returns uptime" {
             $uptime = Get-SafeguardApplianceUptime -Insecure

@@ -121,6 +121,10 @@ See the `new-feature-module` skill for full templates.
 Functions returning `@()` must declare `[OutputType([object[]])]` -- PSScriptAnalyzer's
 `PSUseOutputTypeCorrectly` rule flags this and breaks CI.
 
+Never return `Format-*` output -- it emits formatting records, not data. To control default
+display, insert a `Safeguard.*` type name (`$obj.PSObject.TypeNames.Insert(0, "Safeguard.X")`)
+and add a view to `src/safeguard-ps.format.ps1xml` (ASCII only).
+
 ### Parameter sets
 
 Use parameter sets for mutually exclusive input modes (e.g., `ByPlatform` vs `ByScriptFile`).

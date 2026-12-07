@@ -129,6 +129,46 @@
                 $true
             }
         }
+
+        # Schema mapping tests use a directory identity provider that already exists on the appliance.
+        $schemaTests = @(
+            "Get-SafeguardDirectoryIdentityProviderSchemaMapping Group returns the mapping object"
+            "Get-SafeguardDirectoryIdentityProviderSchemaMapping Group keeps list console output"
+            "Set-SafeguardDirectoryIdentityProviderSchemaMapping Group returns the saved mapping object"
+        )
+        $directory = @(Get-SafeguardDirectoryIdentityProvider -Insecure) |
+            Where-Object { $null -ne $_.DirectoryProperties.SchemaProperties.GroupProperties } | Select-Object -First 1
+        if (-not $directory) {
+            foreach ($name in $schemaTests) {
+                Test-SgPsSkip $name "Requires an existing directory identity provider on the appliance"
+            }
+        }
+        else {
+            $expectedGroup = $directory.DirectoryProperties.SchemaProperties.GroupProperties
+
+            Test-SgPsAssert $schemaTests[0] {
+                $mapping = Get-SafeguardDirectoryIdentityProviderSchemaMapping -Insecure $directory.Id Group
+                $mapping.GetType().FullName -notlike "Microsoft.PowerShell.Commands.Internal.Format.*" -and
+                    $mapping.PSObject.TypeNames[0] -eq "Safeguard.DirectoryGroupSchemaMapping" -and
+                    $mapping.GroupClassType -eq $expectedGroup.GroupClassType -and
+                    $mapping.MemberAttribute -eq $expectedGroup.MemberAttribute
+            }
+
+            Test-SgPsAssert $schemaTests[1] {
+                $text = Get-SafeguardDirectoryIdentityProviderSchemaMapping -Insecure $directory.Id Group | Out-String
+                $text -match '(?m)^GroupClassType\s+:' -and $text -match '(?m)^MemberAttribute\s+:'
+            }
+
+            # Saving the current mapping unchanged verifies the return value without altering the directory.
+            Test-SgPsAssert $schemaTests[2] {
+                $current = Get-SafeguardDirectoryIdentityProviderSchemaMapping -Insecure $directory.Id Group
+                $saved = Set-SafeguardDirectoryIdentityProviderSchemaMapping -Insecure $directory.Id Group $current
+                $saved.GetType().FullName -notlike "Microsoft.PowerShell.Commands.Internal.Format.*" -and
+                    $saved.PSObject.TypeNames[0] -eq "Safeguard.DirectoryGroupSchemaMapping" -and
+                    $saved.GroupClassType -eq $expectedGroup.GroupClassType -and
+                    $saved.NameAttribute -eq $expectedGroup.NameAttribute
+            }
+        }
     }
 
     Cleanup = { param($Context) }
