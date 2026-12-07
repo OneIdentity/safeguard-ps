@@ -177,6 +177,53 @@ function Resolve-SafeguardAccessPolicyId
         $AccessPolicy
     }
 }
+function Set-SafeguardRdpApplicationHostReference
+{
+    [CmdletBinding()]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true)]
+        [object]$RdpApplicationProperties,
+        [Parameter(Mandatory=$false)]
+        [object]$HostAsset,
+        [Parameter(Mandatory=$false)]
+        [object]$HostAccount
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Values = [ordered]@{}
+    if ($PSBoundParameters.ContainsKey("HostAsset"))
+    {
+        $local:Asset = Get-SafeguardPolicyAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AssetToGet $HostAsset
+        $local:Values.ApplicationHostAssetId = $local:Asset.Id
+        $local:Values.ApplicationHostAsset = $local:Asset
+    }
+    if ($PSBoundParameters.ContainsKey("HostAccount"))
+    {
+        $local:Account = Get-SafeguardPolicyAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AccountToGet $HostAccount
+        $local:Values.ApplicationHostAccountId = $local:Account.Id
+        # The API validates the login account's parent asset even when its ID is supplied.
+        $local:Values.ApplicationHostLoginAccount = $local:Account
+    }
+    foreach ($local:Name in $local:Values.Keys)
+    {
+        if ($RdpApplicationProperties -is [System.Collections.IDictionary])
+        {
+            $RdpApplicationProperties[$local:Name] = $local:Values[$local:Name]
+        }
+        else
+        {
+            Add-Member -InputObject $RdpApplicationProperties -MemberType NoteProperty -Name $local:Name -Value $local:Values[$local:Name] -Force
+        }
+    }
+}
 
 <#
 .SYNOPSIS
@@ -1158,6 +1205,7 @@ An account ID or asset\account name for the login account on the RDP application
 
 .PARAMETER RdpApplicationHostUserSupplied
 Switch to indicate that the credentials for the application host are user-supplied.
+Sets both ApplicationHostAccountId and the ApplicationHostLoginAccount reference.
 
 .PARAMETER RdpApplicationDisplayName
 The display name of the remote application.
@@ -1373,14 +1421,11 @@ function Add-SafeguardAccessPolicy
                     throw "RDP application properties can only be set when AccessRequestType is RemoteDesktopApplication (or RDPApplication/RDPApp)"
                 }
                 $local:RdpAppProps = @{}
-                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAsset"))
-                {
-                    $local:RdpAppProps.ApplicationHostAssetId = (Resolve-SafeguardPolicyAssetId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RdpApplicationHostAsset)
-                }
-                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAccount"))
-                {
-                    $local:RdpAppProps.ApplicationHostAccountId = (Resolve-SafeguardPolicyAccountId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RdpApplicationHostAccount)
-                }
+                $local:HostReference = @{}
+                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAsset")) { $local:HostReference.HostAsset = $RdpApplicationHostAsset }
+                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAccount")) { $local:HostReference.HostAccount = $RdpApplicationHostAccount }
+                Set-SafeguardRdpApplicationHostReference -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                    -RdpApplicationProperties $local:RdpAppProps @local:HostReference
                 if ($RdpApplicationHostUserSupplied) { $local:RdpAppProps.ApplicationHostUserSupplied = $true }
                 if ($PSBoundParameters.ContainsKey("RdpApplicationDisplayName")) { $local:RdpAppProps.ApplicationDisplayName = $RdpApplicationDisplayName }
                 if ($PSBoundParameters.ContainsKey("RdpApplicationAlias")) { $local:RdpAppProps.ApplicationAlias = $RdpApplicationAlias }
@@ -1590,6 +1635,7 @@ An account ID or asset\account name for the login account on the RDP application
 
 .PARAMETER RdpApplicationHostUserSupplied
 Switch to indicate that the credentials for the application host are user-supplied.
+Sets both ApplicationHostAccountId and the ApplicationHostLoginAccount reference.
 
 .PARAMETER RdpApplicationDisplayName
 The display name of the remote application.
@@ -1818,14 +1864,11 @@ function Edit-SafeguardAccessPolicy
                 if (-not $AccessPolicyObject.SessionProperties) { $AccessPolicyObject.SessionProperties = @{} }
                 if (-not $AccessPolicyObject.SessionProperties.RemoteDesktopApplicationProperties) { $AccessPolicyObject.SessionProperties.RemoteDesktopApplicationProperties = @{} }
                 $local:RdpAppProps = $AccessPolicyObject.SessionProperties.RemoteDesktopApplicationProperties
-                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAsset"))
-                {
-                    $local:RdpAppProps.ApplicationHostAssetId = (Resolve-SafeguardPolicyAssetId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RdpApplicationHostAsset)
-                }
-                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAccount"))
-                {
-                    $local:RdpAppProps.ApplicationHostAccountId = (Resolve-SafeguardPolicyAccountId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RdpApplicationHostAccount)
-                }
+                $local:HostReference = @{}
+                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAsset")) { $local:HostReference.HostAsset = $RdpApplicationHostAsset }
+                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAccount")) { $local:HostReference.HostAccount = $RdpApplicationHostAccount }
+                Set-SafeguardRdpApplicationHostReference -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                    -RdpApplicationProperties $local:RdpAppProps @local:HostReference
                 if ($RdpApplicationHostUserSupplied) { $local:RdpAppProps.ApplicationHostUserSupplied = $true }
                 if ($PSBoundParameters.ContainsKey("RdpApplicationDisplayName")) { $local:RdpAppProps.ApplicationDisplayName = $RdpApplicationDisplayName }
                 if ($PSBoundParameters.ContainsKey("RdpApplicationAlias")) { $local:RdpAppProps.ApplicationAlias = $RdpApplicationAlias }

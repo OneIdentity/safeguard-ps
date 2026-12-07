@@ -202,6 +202,7 @@ Register-SgPsTestCleanup -Description "Delete test user" -Action {
 | **Account Groups** | 18 | groups.psm1 | Group CRUD, membership, qualified-name validation |
 | **Entitlements** | 17 | entitlements.psm1 | Entitlement CRUD, user/group membership |
 | **Access Policies** | 91 | policies.psm1, entitlements.psm1 | Policy CRUD, scope, request property replacement and PolicyAdmin-only session account resolution, policy copy |
+| **Access Policy RDP Application Host** | 40 | policies.psm1 | Add/Edit RDP application host asset and login account conveniences with local, directory, and Active Directory login accounts, rejection cases, and unrelated-policy preservation (`-Suite PolicyRdpApplicationHost`) |
 | **Access Requests** | 11 | accessrequests.psm1 | Request lifecycle: create, approve, checkout, close, deny |
 | **Access Request Scoping** | 5 | policies.psm1, requests.psm1 | Requester access for account-scoped password, SSH key, and file requests and asset-scoped linked and policy-specific directory sessions |
 | **Certificates** | 14 | certificates.psm1 | Trusted/SSL certs, CSR lifecycle, audit log signing |
@@ -241,6 +242,9 @@ Register-SgPsTestCleanup -Description "Delete test user" -Action {
   connection policy with credential injection on a trusted SPS cluster. They submit requests
   without launching remote sessions and skip if no suitable policy exists; the three account
   tests still run.
+- **PolicyRdpApplicationHost** — Creates its own Windows and Other Directory fixtures. Three
+  Active Directory tests reference, without modifying, the first enabled account of an existing
+  enabled Active Directory directory asset and skip if none exists.
 - **User Groups (directory sync options)** — The directory-group tests for `-LinkDirectoryAccounts`,
   `-PrimaryAuthenticationProvider`, and `-ResetPrimaryAuthenticationProvider` need an existing directory
   identity provider and a directory group that is not already a Safeguard user group. Set
