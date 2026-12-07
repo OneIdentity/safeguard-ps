@@ -1114,6 +1114,9 @@ identity provider, so it will no longer allow the creation of Safeguard users
 from the added directory.  To create Safeguard users from a directory, use the
 New-SafeguardDirectoryIdentityProvider cmdlet to add the identity provider.
 
+Active Directory uses DNS to discover domain controllers unless DomainController
+is specified. NetworkAddress is only used for LDAP directories.
+
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
 
@@ -1140,9 +1143,26 @@ creating LDAP directories.
 .PARAMETER ServiceAccountPassword
 A SecureString containing the password to use for the service account.
 
+.PARAMETER DisplayName
+A string containing the display name for this directory asset. Defaults to the
+service account domain name for Active Directory or the network address for LDAP.
+
+.PARAMETER AssetPartition
+An integer containing an ID or a string containing the name of the asset partition
+where this directory asset should be created.
+
+.PARAMETER AssetPartitionId
+An integer containing the asset partition ID where this directory asset should be created.
+(If specified, this will override the AssetPartition parameter)
+
+.PARAMETER DomainController
+An array of domain controller DNS names or IP addresses for Active Directory.
+Pass multiple controllers as a PowerShell array, not a semicolon-separated string.
+If omitted, Safeguard uses DNS to discover domain controllers.
+
 .PARAMETER NetworkAddress
-A string containing the network address for this directory.  This is used for creating
-LDAP directories.
+A string containing the network address for an LDAP directory. For Active
+Directory, use DomainController to specify domain controllers instead.
 
 .PARAMETER Port
 An integer containing the port for this directory.  This is used for creating
@@ -1164,13 +1184,16 @@ None.
 JSON response from Safeguard Web API.
 
 .EXAMPLE
-New-SafeguardDirectory -AccessToken $token -Appliance 10.5.32.54 -Insecure
+New-SafeguardDirectory -Appliance 10.5.32.54 -ServiceAccountDomainName internal.domain.corp -ServiceAccountName svc-user
 
 .EXAMPLE
 New-SafeguardDirectory internal.domain.corp svc-user
 
 .EXAMPLE
-New-SafeguardDirectory -ServiceAccountDistinguishedName "cn=dev-sa,ou=people,dc=ldap,dc=domain,dc=corp" -NoSslEncryption
+New-SafeguardDirectory internal.domain.corp svc-user -DomainController "dc1.internal.domain.corp","dc2.internal.domain.corp" -DisplayName "Corporate AD" -AssetPartition "Production"
+
+.EXAMPLE
+New-SafeguardDirectory -ServiceAccountDistinguishedName "cn=dev-sa,ou=people,dc=ldap,dc=domain,dc=corp" -NetworkAddress ldap.domain.corp -NoSslEncryption
 #>
 function New-SafeguardDirectory
 {
@@ -1184,6 +1207,12 @@ function New-SafeguardDirectory
         [switch]$Insecure,
         [Parameter(Mandatory=$false)]
         [object]$Platform,
+        [Parameter(Mandatory=$false)]
+        [string]$DisplayName,
+        [Parameter(Mandatory=$false)]
+        [object]$AssetPartition,
+        [Parameter(Mandatory=$false)]
+        [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$true,ParameterSetName="Ad",Position=0)]
         [string]$ServiceAccountDomainName,
         [Parameter(Mandatory=$true,ParameterSetName="Ad",Position=1)]
@@ -1193,6 +1222,9 @@ function New-SafeguardDirectory
         [Parameter(Mandatory=$false,ParameterSetName="Ad",Position=2)]
         [Parameter(Mandatory=$false,ParameterSetName="Ldap",Position=1)]
         [SecureString]$ServiceAccountPassword,
+        [Parameter(Mandatory=$false,ParameterSetName="Ad")]
+        [ValidateNotNullOrEmpty()]
+        [string[]]$DomainController,
         [Parameter(Mandatory=$true,ParameterSetName="Ldap")]
         [string]$NetworkAddress,
         [Parameter(Mandatory=$false,ParameterSetName="Ldap")]
@@ -1215,6 +1247,15 @@ function New-SafeguardDirectory
         $ServiceAccountPassword = (Read-Host -AsSecureString "ServiceAccountPassword")
     }
 
+    $local:AssetParameters = @{}
+    foreach ($local:ParameterName in @("AssetPartition", "AssetPartitionId", "DomainController"))
+    {
+        if ($PSBoundParameters.ContainsKey($local:ParameterName))
+        {
+            $local:AssetParameters[$local:ParameterName] = $PSBoundParameters[$local:ParameterName]
+        }
+    }
+
     if ($PSCmdlet.ParameterSetName -eq "Ldap")
     {
         if (-not $Port)
@@ -1224,16 +1265,18 @@ function New-SafeguardDirectory
             else { $Port = 636 }
         }
 
+        if (-not $PSBoundParameters.ContainsKey("DisplayName")) { $DisplayName = $NetworkAddress }
         $local:LdapPlatformId = (Resolve-SafeguardLdapDirectoryPlatform $Platform -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure)
-        New-SafeguardAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -DisplayName $NetworkAddress -Platform $local:LdapPlatformId `
+        New-SafeguardAsset @AssetParameters -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -DisplayName $DisplayName -Platform $local:LdapPlatformId `
             -ServiceAccountDistinguishedName $ServiceAccountDistinguishedName -ServiceAccountPassword $ServiceAccountPassword `
             -ServiceAccountCredentialType "password" -Description $Description -NetworkAddress $NetworkAddress -Port $Port `
             -NoSslEncryption:$NoSslEncryption -DoNotVerifyServerSslCertificate:$DoNotVerifyServerSslCertificate
     }
     else
     {
+        if (-not $PSBoundParameters.ContainsKey("DisplayName")) { $DisplayName = $ServiceAccountDomainName }
         $local:AdPlatformId = (Find-SafeguardPlatform "Active Directory" -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure)[0].Id
-        New-SafeguardAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -DisplayName $ServiceAccountDomainName -Platform $local:AdPlatformId `
+        New-SafeguardAsset @AssetParameters -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -DisplayName $DisplayName -Platform $local:AdPlatformId `
             -ServiceAccountName $ServiceAccountName -ServiceAccountDomainName $ServiceAccountDomainName -ServiceAccountPassword $ServiceAccountPassword `
             -ServiceAccountCredentialType "password" -NetworkAddress $ServiceAccountDomainName -Description $Description
     }

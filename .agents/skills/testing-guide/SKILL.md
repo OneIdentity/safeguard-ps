@@ -133,7 +133,7 @@ Use this table to choose the smallest suite set that covers the module you are c
 | `profiles.psm1` | PasswordProfiles |
 | `managementShell.psm1` | ManagementShell |
 | `datatypes.psm1` | DataTypes |
-| `directories.psm1` | DirectoryAccounts (directory-account wrappers), UserGroups (directory groups) |
+| `directories.psm1` | Directories (creation; environment variables documented in test/README.md), DirectoryAccounts (directory-account wrappers), UserGroups (directory groups) |
 | `clustering.psm1`, `archives.psm1`, `syslog.psm1`, `starling.psm1`, `service.psm1`, `schedules.psm1` | No dedicated suite -- test manually |
 | `sessionjoin.psm1` | SpsApi (requires SPS) |
 

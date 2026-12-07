@@ -41,6 +41,24 @@ lifecycle with structured reporting.
     -ReportPath results.json
 ```
 
+## Directory Creation Tests
+
+The `Directories` suite creates temporary assets in its own partition and deletes
+them afterward. AD tests require `SGPS_DIRECTORY_DOMAIN`, `SGPS_DIRECTORY_USERNAME`,
+`SGPS_DIRECTORY_PASSWORD`, and `SGPS_DIRECTORY_CONTROLLERS` (comma-separated DNS names
+or IP addresses). Configure at least two controllers to exercise the multi-controller
+case. The DNS-discovery case also requires working AD DNS discovery from the appliance.
+
+The LDAP test requires `SGPS_LDAP_ADDRESS`, `SGPS_LDAP_BINDDN`, and
+`SGPS_LDAP_PASSWORD` for a reachable LDAPS server on port 636. It uses the LDAP
+platform and disables directory certificate verification for this lab test.
+Unconfigured cases are reported as skipped. Supply passwords only in the test
+process environment, and clear them after the run.
+
+```powershell
+.\test\Invoke-SafeguardPsTests.ps1 -Appliance <address> -Suite Directories
+```
+
 ## Directory Structure
 
 ```
