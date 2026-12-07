@@ -664,6 +664,9 @@ with Thumbprint or CertificateObject.
 An X509Certificate2 object for the certificate user.  The SHA-1 thumbprint is derived from the
 certificate.  No private key is required.  The object is not modified or disposed.  Only valid
 with the Certificate identity provider.  Cannot be combined with Thumbprint or CertificateFile.
+To use a PFX file, load it as an X509Certificate2 object (for example, with Get-PfxCertificate)
+and pass the object here; you do not need to export a separate public certificate.  Only the
+thumbprint is sent to Safeguard.
 Alias: Certificate.
 
 .PARAMETER Identity
@@ -705,6 +708,15 @@ New-SafeguardUser -Provider Certificate -NewUserName certuser -CertificateFile .
 .EXAMPLE
 $cert = Get-Item Cert:\CurrentUser\My\45AB2B8D1F7C4F3C6E0B5E9A4D2C1B0A99887766
 New-SafeguardUser -Provider Certificate -NewUserName certuser -Certificate $cert
+
+.EXAMPLE
+$cert = Get-PfxCertificate -FilePath .\certuser.pfx
+try {
+    New-SafeguardUser -Provider Certificate -NewUserName certuser -CertificateObject $cert
+}
+finally {
+    $cert.Reset()
+}
 #>
 function New-SafeguardUser
 {
