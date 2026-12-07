@@ -910,17 +910,6 @@ prefers an exact login name over an exact display name, within the specified
 provider. Use IDs or objects for names containing literal backslashes; account-group
 membership pairs support `assetId\accountId`.
 
-`Set-SafeguardAccessPolicyScopeItem` replaces the entire scope without changing other
-policy settings. Mix accounts, assets, account groups, and asset groups in the same
-call. Use `-EntitlementToEdit` to disambiguate a policy name, or `-Clear` to remove
-all scope items:
-
-```powershell
-Set-SafeguardAccessPolicyScopeItem "Operations Policy" -EntitlementToEdit "Operations" `
-    -ScopeAccounts "Server01\svc-backup" -ScopeAssetGroups "Production Servers"
-Set-SafeguardAccessPolicyScopeItem 123 -Clear
-```
-
 ### Access Requests
 
 - `Get-SafeguardAccessRequest`
