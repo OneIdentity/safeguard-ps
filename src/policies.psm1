@@ -1010,7 +1010,9 @@ function Resolve-SafeguardAccessPolicyScopeItems
         [Parameter(Mandatory=$false)]
         [object[]]$ScopeAccountGroups,
         [Parameter(Mandatory=$false)]
-        [object[]]$ScopeAssetGroups
+        [object[]]$ScopeAssetGroups,
+        [Parameter(Mandatory=$false)]
+        [switch]$ValidateIds
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -1021,12 +1023,21 @@ function Resolve-SafeguardAccessPolicyScopeItems
     foreach ($local:Account in $ScopeAccounts)
     {
         $local:AccountId = (Resolve-SafeguardPolicyAccountId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:Account)
+        # The policy PUT may silently ignore unknown IDs; names were already looked up.
+        if ($ValidateIds -and (($local:Account.Id -as [int]) -or ($local:Account -as [int])))
+        {
+            $null = Get-SafeguardPolicyAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AccountToGet $local:AccountId
+        }
         $local:ScopeItems += @{ Id = $local:AccountId; ScopeItemType = "Account" }
     }
 
     foreach ($local:Asset in $ScopeAssets)
     {
         $local:AssetId = (Resolve-SafeguardPolicyAssetId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:Asset)
+        if ($ValidateIds -and (($local:Asset.Id -as [int]) -or ($local:Asset -as [int])))
+        {
+            $null = Get-SafeguardPolicyAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AssetToGet $local:AssetId
+        }
         $local:ScopeItems += @{ Id = $local:AssetId; ScopeItemType = "Asset" }
     }
 
@@ -1848,6 +1859,145 @@ function Edit-SafeguardAccessPolicy
 
         Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core PUT "AccessPolicies/$($AccessPolicyObject.Id)" -Body $AccessPolicyObject
     }
+}
+
+<#
+.SYNOPSIS
+Replace or clear the scope items of an access policy in Safeguard via the Web API.
+
+.DESCRIPTION
+Replaces the complete scope with the specified accounts, assets, account groups, and asset
+groups. Scope categories can be mixed in one call. Omitted categories are removed, not
+preserved. Other access policy settings are left unchanged. To remove all scope items,
+use -Clear.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+A string containing the bearer token to be used with Safeguard Web API.
+
+.PARAMETER Insecure
+Ignore verification of Safeguard appliance SSL certificate.
+
+.PARAMETER PolicyToEdit
+The ID, name, or object with an Id of the access policy whose scope to replace.
+
+.PARAMETER EntitlementToEdit
+The ID, name, or object with an Id of the entitlement. Use this to qualify a policy name
+when more than one entitlement has a policy with that name.
+
+.PARAMETER ScopeAccounts
+Account IDs, names, or objects with an Id. Use asset\account to qualify an account name
+when the same name appears on more than one asset.
+
+.PARAMETER ScopeAssets
+Asset IDs, names, or objects with an Id.
+
+.PARAMETER ScopeAccountGroups
+Account group IDs, names, or objects with an Id.
+
+.PARAMETER ScopeAssetGroups
+Asset group IDs, names, or objects with an Id.
+
+.PARAMETER Clear
+Remove all scope items. Cannot be combined with populated scope inputs.
+
+.INPUTS
+None.
+
+.OUTPUTS
+The updated access policy returned by the Safeguard Web API.
+
+.EXAMPLE
+Set-SafeguardAccessPolicyScopeItem 123 -ScopeAccounts 456, "Server01\svc-backup" -ScopeAssetGroups "Production Servers"
+
+Replace policy 123's scope with two accounts and an asset group.
+
+.EXAMPLE
+Set-SafeguardAccessPolicyScopeItem "Operations Policy" -EntitlementToEdit "Operations" -ScopeAssets "Server01"
+
+Replace the named policy's entire scope with a single asset.
+
+.EXAMPLE
+Set-SafeguardAccessPolicyScopeItem 123 -Clear
+
+Remove all scope items from policy 123.
+
+.LINK
+Get-SafeguardAccessPolicyScopeItem
+#>
+function Set-SafeguardAccessPolicyScopeItem
+{
+    [CmdletBinding(PositionalBinding=$false)]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true,Position=0)]
+        [object]$PolicyToEdit,
+        [Parameter(Mandatory=$false)]
+        [object]$EntitlementToEdit,
+        [Parameter(Mandatory=$false)]
+        [object[]]$ScopeAccounts,
+        [Parameter(Mandatory=$false)]
+        [object[]]$ScopeAssets,
+        [Parameter(Mandatory=$false)]
+        [object[]]$ScopeAccountGroups,
+        [Parameter(Mandatory=$false)]
+        [object[]]$ScopeAssetGroups,
+        [Parameter(Mandatory=$false)]
+        [switch]$Clear
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:HasScope = $ScopeAccounts.Count -gt 0 -or $ScopeAssets.Count -gt 0 -or `
+        $ScopeAccountGroups.Count -gt 0 -or $ScopeAssetGroups.Count -gt 0
+    if ($Clear -and $local:HasScope)
+    {
+        throw "-Clear cannot be combined with populated scope inputs."
+    }
+    if (-not $Clear -and -not $local:HasScope)
+    {
+        throw "Specify at least one scope item or use -Clear."
+    }
+
+    # Empty group identifiers would cause the group getters to list all groups.
+    foreach ($local:ParameterName in "ScopeAccounts", "ScopeAssets", "ScopeAccountGroups", "ScopeAssetGroups")
+    {
+        foreach ($local:Item in $PSBoundParameters[$local:ParameterName])
+        {
+            if (-not $local:Item -or ($local:Item -is [string] -and [string]::IsNullOrWhiteSpace($local:Item)))
+            {
+                throw "-$local:ParameterName must contain only non-empty scope items."
+            }
+        }
+    }
+
+    $local:Connection = @{ AccessToken = $AccessToken; Appliance = $Appliance; Insecure = $Insecure }
+    $local:ResolveParams = @{}
+    if ($PSBoundParameters.ContainsKey("EntitlementToEdit"))
+    {
+        Import-Module -Name "$PSScriptRoot\entitlements.psm1" -Scope Local
+        $local:ResolveParams["EntitlementId"] = Resolve-SafeguardEntitlementId @local:Connection $EntitlementToEdit
+    }
+    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId @local:Connection @local:ResolveParams $PolicyToEdit
+
+    $local:ScopeItems = @()
+    if (-not $Clear)
+    {
+        $local:ScopeItems = @(Resolve-SafeguardAccessPolicyScopeItems @local:Connection -ValidateIds `
+            -ScopeAccounts $ScopeAccounts -ScopeAssets $ScopeAssets -ScopeAccountGroups $ScopeAccountGroups -ScopeAssetGroups $ScopeAssetGroups)
+    }
+
+    $local:Policy = Get-SafeguardAccessPolicy @local:Connection -PolicyToGet $local:AccessPolicyId
+    $local:Policy | Add-Member -NotePropertyName ScopeItems -NotePropertyValue $local:ScopeItems -Force
+    Edit-SafeguardAccessPolicy @local:Connection -AccessPolicyObject $local:Policy
 }
 
 function Resolve-SafeguardExactEntitlementId
