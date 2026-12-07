@@ -276,7 +276,8 @@ FunctionsToExport = @(
     'Get-SafeguardPolicyAsset','Find-SafeguardPolicyAsset','Get-SafeguardPolicyAccount','Find-SafeguardPolicyAccount',
     'Get-SafeguardAccessPolicy','Get-SafeguardAccessPolicyScopeItem','Set-SafeguardAccessPolicyScopeItem',
     'Get-SafeguardAccessPolicyAccessRequestProperty','Set-SafeguardAccessPolicyAccessRequestProperty',
-    'Get-SafeguardAccessPolicySessionProperty','Add-SafeguardAccessPolicy','Remove-SafeguardAccessPolicy','Edit-SafeguardAccessPolicy','Copy-SafeguardAccessPolicy',
+    'Get-SafeguardAccessPolicySessionProperty','Set-SafeguardAccessPolicySessionProperty',
+    'Add-SafeguardAccessPolicy','Remove-SafeguardAccessPolicy','Edit-SafeguardAccessPolicy','Copy-SafeguardAccessPolicy',
     'Get-SafeguardUserLinkedAccount','Add-SafeguardUserLinkedAccount',
     'Remove-SafeguardUserLinkedAccount',
     # events.psm1

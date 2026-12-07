@@ -177,6 +177,53 @@ function Resolve-SafeguardAccessPolicyId
         $AccessPolicy
     }
 }
+function Set-SafeguardRdpApplicationHostReference
+{
+    [CmdletBinding()]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true)]
+        [object]$RdpApplicationProperties,
+        [Parameter(Mandatory=$false)]
+        [object]$HostAsset,
+        [Parameter(Mandatory=$false)]
+        [object]$HostAccount
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Values = [ordered]@{}
+    if ($PSBoundParameters.ContainsKey("HostAsset"))
+    {
+        $local:Asset = Get-SafeguardPolicyAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AssetToGet $HostAsset
+        $local:Values.ApplicationHostAssetId = $local:Asset.Id
+        $local:Values.ApplicationHostAsset = $local:Asset
+    }
+    if ($PSBoundParameters.ContainsKey("HostAccount"))
+    {
+        $local:Account = Get-SafeguardPolicyAccount -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -AccountToGet $HostAccount
+        $local:Values.ApplicationHostAccountId = $local:Account.Id
+        # The API validates the login account's parent asset even when its ID is supplied.
+        $local:Values.ApplicationHostLoginAccount = $local:Account
+    }
+    foreach ($local:Name in $local:Values.Keys)
+    {
+        if ($RdpApplicationProperties -is [System.Collections.IDictionary])
+        {
+            $RdpApplicationProperties[$local:Name] = $local:Values[$local:Name]
+        }
+        else
+        {
+            Add-Member -InputObject $RdpApplicationProperties -MemberType NoteProperty -Name $local:Name -Value $local:Values[$local:Name] -Force
+        }
+    }
+}
 
 <#
 .SYNOPSIS
@@ -720,10 +767,11 @@ function Get-SafeguardAccessPolicyAccessRequestProperty
 
 <#
 .SYNOPSIS
-Get session properties of an access policies in Safeguard via the Web API.
+Get the session properties of a Safeguard access policy.
 
 .DESCRIPTION
-Session properties are the settings confugured for sessions access request.
+Session properties configure session connections and Remote Desktop applications.
+Use Set-SafeguardAccessPolicySessionProperty to replace these settings.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -748,6 +796,9 @@ Get-SafeguardAccessPolicySessionProperty testAccessPolicy
 
 .EXAMPLE
 Get-SafeguardAccessPolicySessionProperty 123
+
+.LINK
+Set-SafeguardAccessPolicySessionProperty
 #>
 function Get-SafeguardAccessPolicySessionProperty
 {
@@ -763,7 +814,6 @@ function Get-SafeguardAccessPolicySessionProperty
         [object]$PolicyToGet
     )
 
-    $local:AccessPolicy
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
@@ -1155,6 +1205,7 @@ Use asset\account syntax for -RdpApplicationHostAccount to specify the login acc
 
 .PARAMETER RdpApplicationHostAccount
 An account ID or asset\account name for the login account on the RDP application host.
+Sets both ApplicationHostAccountId and the ApplicationHostLoginAccount reference.
 
 .PARAMETER RdpApplicationHostUserSupplied
 Switch to indicate that the credentials for the application host are user-supplied.
@@ -1373,14 +1424,11 @@ function Add-SafeguardAccessPolicy
                     throw "RDP application properties can only be set when AccessRequestType is RemoteDesktopApplication (or RDPApplication/RDPApp)"
                 }
                 $local:RdpAppProps = @{}
-                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAsset"))
-                {
-                    $local:RdpAppProps.ApplicationHostAssetId = (Resolve-SafeguardPolicyAssetId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RdpApplicationHostAsset)
-                }
-                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAccount"))
-                {
-                    $local:RdpAppProps.ApplicationHostAccountId = (Resolve-SafeguardPolicyAccountId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RdpApplicationHostAccount)
-                }
+                $local:HostReference = @{}
+                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAsset")) { $local:HostReference.HostAsset = $RdpApplicationHostAsset }
+                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAccount")) { $local:HostReference.HostAccount = $RdpApplicationHostAccount }
+                Set-SafeguardRdpApplicationHostReference -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                    -RdpApplicationProperties $local:RdpAppProps @local:HostReference
                 if ($RdpApplicationHostUserSupplied) { $local:RdpAppProps.ApplicationHostUserSupplied = $true }
                 if ($PSBoundParameters.ContainsKey("RdpApplicationDisplayName")) { $local:RdpAppProps.ApplicationDisplayName = $RdpApplicationDisplayName }
                 if ($PSBoundParameters.ContainsKey("RdpApplicationAlias")) { $local:RdpAppProps.ApplicationAlias = $RdpApplicationAlias }
@@ -1587,6 +1635,7 @@ An asset ID or name of the host asset for Remote Desktop Application sessions.
 
 .PARAMETER RdpApplicationHostAccount
 An account ID or asset\account name for the login account on the RDP application host.
+Sets both ApplicationHostAccountId and the ApplicationHostLoginAccount reference.
 
 .PARAMETER RdpApplicationHostUserSupplied
 Switch to indicate that the credentials for the application host are user-supplied.
@@ -1818,14 +1867,11 @@ function Edit-SafeguardAccessPolicy
                 if (-not $AccessPolicyObject.SessionProperties) { $AccessPolicyObject.SessionProperties = @{} }
                 if (-not $AccessPolicyObject.SessionProperties.RemoteDesktopApplicationProperties) { $AccessPolicyObject.SessionProperties.RemoteDesktopApplicationProperties = @{} }
                 $local:RdpAppProps = $AccessPolicyObject.SessionProperties.RemoteDesktopApplicationProperties
-                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAsset"))
-                {
-                    $local:RdpAppProps.ApplicationHostAssetId = (Resolve-SafeguardPolicyAssetId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RdpApplicationHostAsset)
-                }
-                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAccount"))
-                {
-                    $local:RdpAppProps.ApplicationHostAccountId = (Resolve-SafeguardPolicyAccountId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RdpApplicationHostAccount)
-                }
+                $local:HostReference = @{}
+                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAsset")) { $local:HostReference.HostAsset = $RdpApplicationHostAsset }
+                if ($PSBoundParameters.ContainsKey("RdpApplicationHostAccount")) { $local:HostReference.HostAccount = $RdpApplicationHostAccount }
+                Set-SafeguardRdpApplicationHostReference -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                    -RdpApplicationProperties $local:RdpAppProps @local:HostReference
                 if ($RdpApplicationHostUserSupplied) { $local:RdpAppProps.ApplicationHostUserSupplied = $true }
                 if ($PSBoundParameters.ContainsKey("RdpApplicationDisplayName")) { $local:RdpAppProps.ApplicationDisplayName = $RdpApplicationDisplayName }
                 if ($PSBoundParameters.ContainsKey("RdpApplicationAlias")) { $local:RdpAppProps.ApplicationAlias = $RdpApplicationAlias }
@@ -2011,6 +2057,227 @@ function Set-SafeguardAccessPolicyAccessRequestProperty
 
     $local:Policy = Get-SafeguardAccessPolicy @local:Connection -PolicyToGet $local:AccessPolicyId
     $local:Policy | Add-Member -NotePropertyName AccessRequestProperties -NotePropertyValue $local:Properties -Force
+    Edit-SafeguardAccessPolicy @local:Connection -AccessPolicyObject $local:Policy
+}
+
+<#
+.SYNOPSIS
+Replace the session properties of a Safeguard access policy.
+
+.DESCRIPTION
+Replaces the complete SessionProperties subobject, without merging omitted fields from
+the current policy. Omitted settings are reset according to appliance defaults. Read the
+current properties first to retain their values. All supplied API-supported properties
+are passed through. The full policy is read and updated to preserve unrelated settings,
+including access request properties, scope, approvals, and reviewers.
+
+Explicitly supplied RDP application convenience inputs override the corresponding fields
+in the supplied RemoteDesktopApplicationProperties object, preserving its other fields.
+The supplied object is not modified. Application settings require a
+RemoteDesktopApplication access request type. Session connection settings are validated
+by the appliance; API errors are returned without substituting defaults.
+The appliance may normalize settings that do not apply to the access request type.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+A string containing the bearer token to be used with Safeguard Web API.
+
+.PARAMETER Insecure
+Ignore verification of Safeguard appliance SSL certificate.
+
+.PARAMETER PolicyToEdit
+The ID, name, or object with an Id of the policy to update. Use the ID if the name
+is ambiguous.
+
+.PARAMETER SessionProperties
+A mandatory API-shaped object or dictionary, such as the output of
+Get-SafeguardAccessPolicySessionProperty. Current v4 fields are SessionModuleConnectionId,
+SessionConnectionPolicyRef, RdpShowWallpaper, and RemoteDesktopApplicationProperties.
+Include all values you want to retain; an empty dictionary requests appliance defaults.
+Supported fields and combinations depend on the appliance version and access request type.
+For application objects with a stored login account, retain the getter's
+ApplicationHostLoginAccount reference, including Asset.Id, or supply
+-RdpApplicationHostAccount to populate it. ApplicationAlias and ApplicationProgram are
+mutually exclusive; ApplicationCmdLine is supported with ApplicationProgram.
+
+.PARAMETER RdpApplicationHostAsset
+An asset ID, name, network address, or object with an Id for the application host.
+Overrides ApplicationHostAssetId and its ApplicationHostAsset reference in the nested object.
+
+.PARAMETER RdpApplicationHostAccount
+An account ID, unique name, or object with an Id for the application host login.
+Use asset\account to qualify an ambiguous account name. Overrides ApplicationHostAccountId
+and its ApplicationHostLoginAccount reference in the nested object.
+
+.PARAMETER RdpApplicationHostUserSupplied
+Whether the application host credentials are user-supplied. Explicitly passing
+-RdpApplicationHostUserSupplied:$false overrides a true value in the nested object.
+
+.PARAMETER RdpApplicationDisplayName
+Overrides ApplicationDisplayName in the supplied nested object.
+
+.PARAMETER RdpApplicationAlias
+Overrides ApplicationAlias in the supplied nested object.
+
+.PARAMETER RdpApplicationProgram
+Overrides ApplicationProgram in the supplied nested object.
+
+.PARAMETER RdpApplicationCmdLine
+Overrides ApplicationCmdLine in the supplied nested object. An explicit empty string
+clears the command line according to appliance behavior.
+
+.INPUTS
+None.
+
+.OUTPUTS
+The updated access policy returned by the Safeguard Web API.
+
+.EXAMPLE
+$properties = Get-SafeguardAccessPolicySessionProperty "RDP Access"
+$properties.RdpShowWallpaper = $false
+Set-SafeguardAccessPolicySessionProperty "RDP Access" -SessionProperties $properties
+
+Replace session properties using a modified getter object, retaining its other settings.
+
+.EXAMPLE
+Set-SafeguardAccessPolicySessionProperty 123 -SessionProperties @{ RdpShowWallpaper = $false }
+
+Replace the entire session subobject. Existing session connection and application
+settings are not merged into this object; other policy configuration is preserved.
+
+.EXAMPLE
+$properties = @{
+    RdpShowWallpaper = $false
+    RemoteDesktopApplicationProperties = @{
+        ApplicationDisplayName = "Original name"
+        ApplicationAlias = "notepad"
+        ApplicationHostUserSupplied = $true
+    }
+}
+Set-SafeguardAccessPolicySessionProperty "App Access" -SessionProperties $properties `
+    -RdpApplicationHostAsset "rdphost01" -RdpApplicationHostAccount "rdphost01\svc-login" `
+    -RdpApplicationDisplayName "Notepad" -RdpApplicationHostUserSupplied:$false
+
+Resolve host references and override the display name and credential mode, preserving
+the supplied application alias. The input object is unchanged.
+
+.LINK
+Get-SafeguardAccessPolicySessionProperty
+#>
+function Set-SafeguardAccessPolicySessionProperty
+{
+    [CmdletBinding(PositionalBinding=$false)]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true,Position=0)]
+        [ValidateNotNullOrEmpty()]
+        [object]$PolicyToEdit,
+        [Parameter(Mandatory=$true)]
+        [ValidateNotNull()]
+        [object]$SessionProperties,
+        [Parameter(Mandatory=$false)]
+        [ValidateNotNullOrEmpty()]
+        [object]$RdpApplicationHostAsset,
+        [Parameter(Mandatory=$false)]
+        [ValidateNotNullOrEmpty()]
+        [object]$RdpApplicationHostAccount,
+        [Parameter(Mandatory=$false)]
+        [switch]$RdpApplicationHostUserSupplied,
+        [Parameter(Mandatory=$false)]
+        [string]$RdpApplicationDisplayName,
+        [Parameter(Mandatory=$false)]
+        [string]$RdpApplicationAlias,
+        [Parameter(Mandatory=$false)]
+        [string]$RdpApplicationProgram,
+        [Parameter(Mandatory=$false)]
+        [string]$RdpApplicationCmdLine
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    # Copy both writable containers so overlays do not mutate the caller's object.
+    $local:Properties = [ordered]@{}
+    foreach ($local:Shape in @(
+        @{ Name = "SessionProperties"; Value = $SessionProperties }
+        @{ Name = "RemoteDesktopApplicationProperties"; Value = $SessionProperties.RemoteDesktopApplicationProperties }
+    ))
+    {
+        if ($local:Shape.Name -ne "SessionProperties" -and $null -eq $local:Shape.Value) { continue }
+        $local:Copy = [ordered]@{}
+        if ($local:Shape.Value -is [System.Collections.IDictionary])
+        {
+            foreach ($local:Entry in $local:Shape.Value.GetEnumerator())
+            {
+                if ($local:Entry.Key -isnot [string] -or [string]::IsNullOrWhiteSpace($local:Entry.Key))
+                {
+                    throw "$($local:Shape.Name) must contain only non-empty property names."
+                }
+                $local:Copy[$local:Entry.Key] = $local:Entry.Value
+            }
+        }
+        elseif ($local:Shape.Value -is [PSCustomObject])
+        {
+            foreach ($local:Property in $local:Shape.Value.PSObject.Properties)
+            {
+                if ([string]::IsNullOrWhiteSpace($local:Property.Name))
+                {
+                    throw "$($local:Shape.Name) must contain only non-empty property names."
+                }
+                $local:Copy[$local:Property.Name] = $local:Property.Value
+            }
+        }
+        else
+        {
+            throw "$($local:Shape.Name) must be an API-shaped object or dictionary."
+        }
+        if ($local:Shape.Name -eq "SessionProperties") { $local:Properties = $local:Copy }
+        else { $local:Properties.RemoteDesktopApplicationProperties = $local:Copy }
+    }
+
+    $local:HasRdpInput = @($PSBoundParameters.Keys | Where-Object { $_ -like "RdpApplication*" }).Count -gt 0
+    $local:Connection = @{ AccessToken = $AccessToken; Appliance = $Appliance; Insecure = $Insecure }
+    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId @local:Connection $PolicyToEdit
+    $local:Policy = Get-SafeguardAccessPolicy @local:Connection -PolicyToGet $local:AccessPolicyId
+    # Non-application getters also return an application object with null/false defaults.
+    $local:HasRdpSettings = @($local:Properties.RemoteDesktopApplicationProperties.Values | Where-Object { $_ }).Count -gt 0
+    if ($local:HasRdpInput -or $local:HasRdpSettings)
+    {
+        if ($local:Policy.AccessRequestProperties.AccessRequestType -ne "RemoteDesktopApplication")
+        {
+            throw "RDP application properties can only be set when AccessRequestType is RemoteDesktopApplication (current type: $($local:Policy.AccessRequestProperties.AccessRequestType))"
+        }
+        if ($null -eq $local:Properties.RemoteDesktopApplicationProperties)
+        {
+            $local:Properties.RemoteDesktopApplicationProperties = [ordered]@{}
+        }
+        $local:RdpAppProps = $local:Properties.RemoteDesktopApplicationProperties
+        $local:HostReference = @{}
+        if ($PSBoundParameters.ContainsKey("RdpApplicationHostAsset")) { $local:HostReference.HostAsset = $RdpApplicationHostAsset }
+        if ($PSBoundParameters.ContainsKey("RdpApplicationHostAccount")) { $local:HostReference.HostAccount = $RdpApplicationHostAccount }
+        Set-SafeguardRdpApplicationHostReference @local:Connection -RdpApplicationProperties $local:RdpAppProps @local:HostReference
+        if ($PSBoundParameters.ContainsKey("RdpApplicationHostUserSupplied"))
+        {
+            $local:RdpAppProps.ApplicationHostUserSupplied = [bool]$RdpApplicationHostUserSupplied
+        }
+        foreach ($local:Suffix in "DisplayName", "Alias", "Program", "CmdLine")
+        {
+            $local:ParameterName = "RdpApplication$local:Suffix"
+            if ($PSBoundParameters.ContainsKey($local:ParameterName))
+            {
+                $local:RdpAppProps["Application$local:Suffix"] = $PSBoundParameters[$local:ParameterName]
+            }
+        }
+    }
+
+    $local:Policy | Add-Member -NotePropertyName SessionProperties -NotePropertyValue $local:Properties -Force
     Edit-SafeguardAccessPolicy @local:Connection -AccessPolicyObject $local:Policy
 }
 
