@@ -58,6 +58,34 @@
             $null -ne $props
         }
 
+        Test-SgPsAssert "Get-SafeguardEventProperty returns sorted property objects matching the API" {
+            $expected = @((Invoke-SafeguardMethod -Insecure Core GET "Events/AssetCreated").Properties)
+            $props = @(Get-SafeguardEventProperty -Insecure AssetCreated)
+            if ($props.Count -lt 1 -or $props.Count -ne $expected.Count) { return $false }
+            foreach ($prop in $props) {
+                if ($prop.GetType().FullName -like "Microsoft.PowerShell.Commands.Internal.Format.*") { return $false }
+                if ($prop.PSObject.TypeNames[0] -ne "Safeguard.EventProperty") { return $false }
+                if ([string]::IsNullOrEmpty($prop.Name)) { return $false }
+            }
+            $names = @($props.Name)
+            $sorted = @($names | Sort-Object)
+            (Compare-Object $names $sorted -SyncWindow 0).Count -eq 0 -and
+                (Compare-Object $names @($expected.Name)).Count -eq 0
+        }
+
+        Test-SgPsAssert "Get-SafeguardEventProperty keeps table console output" {
+            $text = Get-SafeguardEventProperty -Insecure AssetCreated | Out-String
+            $text -match '(?m)^Name\s+Description\s*$'
+        }
+
+        Test-SgPsAssert "Get-SafeguardEventProperty fails for an unknown event" {
+            try {
+                $null = Get-SafeguardEventProperty -Insecure "$($Context.TestPrefix)NoSuchEvent"
+                $false
+            }
+            catch { $true }
+        }
+
         # --- Get-SafeguardEventSubscription (list) ---
         Test-SgPsAssert "Get-SafeguardEventSubscription lists subscriptions" {
             $subs = Get-SafeguardEventSubscription -Insecure

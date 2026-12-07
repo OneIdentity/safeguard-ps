@@ -409,8 +409,12 @@ function Get-SafeguardEventProperty
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
+    # Type name selects the Name/Description table view in safeguard-ps.format.ps1xml.
     (Get-SafeguardEvent -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $EventToGet).Properties `
-        | Sort-Object -Property Name | Format-Table Name,Description
+        | Sort-Object -Property Name | ForEach-Object {
+            $_.PSObject.TypeNames.Insert(0, "Safeguard.EventProperty")
+            $_
+        }
 }
 
 <#

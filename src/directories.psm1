@@ -948,7 +948,14 @@ function Get-SafeguardDirectoryIdentityProviderSchemaMapping
     switch ($SchemaType)
     {
         User {$local:SchemaProperties.UserProperties}
-        Group {$local:SchemaProperties.GroupProperties | Format-List}
+        Group {
+            # Type name selects the list view in safeguard-ps.format.ps1xml.
+            if ($null -ne $local:SchemaProperties.GroupProperties)
+            {
+                $local:SchemaProperties.GroupProperties.PSObject.TypeNames.Insert(0, "Safeguard.DirectoryGroupSchemaMapping")
+            }
+            $local:SchemaProperties.GroupProperties
+        }
     }
 }
 
@@ -1022,8 +1029,13 @@ function Set-SafeguardDirectoryIdentityProviderSchemaMapping
         }
         Group {
             $local:IdpObject.DirectoryProperties.SchemaProperties.GroupProperties = $SchemaMappingObj
-            (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core PUT "IdentityProviders/$($local:IdpObject.Id)" `
-                -Body $local:IdpObject).DirectoryProperties.SchemaProperties.GroupProperties | Format-List
+            $local:GroupProperties = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core PUT "IdentityProviders/$($local:IdpObject.Id)" `
+                -Body $local:IdpObject).DirectoryProperties.SchemaProperties.GroupProperties
+            if ($null -ne $local:GroupProperties)
+            {
+                $local:GroupProperties.PSObject.TypeNames.Insert(0, "Safeguard.DirectoryGroupSchemaMapping")
+            }
+            $local:GroupProperties
         }
     }
 

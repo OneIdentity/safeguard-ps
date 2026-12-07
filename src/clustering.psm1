@@ -268,18 +268,22 @@ A string containing an ID, name, or network address for the member appliance.
 
 .PARAMETER Category
 A string containing the type of health information to expand in the results.
+SessionModule is accepted as an alias for SessionsModule.
 
 .INPUTS
 None.
 
 .OUTPUTS
-JSON response from Safeguard Web API.
+Health objects from Safeguard Web API, one per cluster member (or per node for NodeConnectivity).
 
 .EXAMPLE
 Get-SafeguardClusterHealth -AccessToken $token -Appliance 10.5.32.54
 
 .EXAMPLE
 Get-SafeguardClusterHealth 10.5.33.144
+
+.EXAMPLE
+(Get-SafeguardClusterHealth 10.5.33.144).AccessWorkflow.Status
 #>
 function Get-SafeguardClusterHealth
 {
@@ -294,7 +298,7 @@ function Get-SafeguardClusterHealth
         [Parameter(Mandatory=$false,Position=0)]
         [string]$Member,
         [ValidateSet("AuditLog", "ClusterCommunication", "ClusterConnectivity", "AccessWorkflow", "PolicyData", `
-                     "ResourceUsage", "SessionModule", "NodeConnectivity", IgnoreCase=$true)]
+                     "ResourceUsage", "SessionsModule", "SessionModule", "HardwareSecurityModule", "NodeConnectivity", IgnoreCase=$true)]
         [Parameter(Mandatory=$false,Position=1)]
         [string]$Category
     )
@@ -310,20 +314,38 @@ function Get-SafeguardClusterHealth
     {
         $local:Health = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Cluster/Members").Health
     }
+    # Type names select the list views in safeguard-ps.format.ps1xml so callers get objects.
     if ($Category)
     {
-        if ($Category -ieq "NodeConnectivity")
+        # SessionModule is kept for compatibility; the API property is SessionsModule.
+        if ($Category -ieq "SessionModule") { $Category = "SessionsModule" }
+        foreach ($local:MemberHealth in $local:Health)
         {
-            $local:Health | Select-Object -ExpandProperty "ClusterConnectivity" | Select-Object -ExpandProperty $Category | Format-List
-        }
-        else
-        {
-            $local:Health | Select-Object -ExpandProperty $Category | Format-List
+            if ($Category -ieq "NodeConnectivity")
+            {
+                foreach ($local:Node in $local:MemberHealth.ClusterConnectivity.NodeConnectivity)
+                {
+                    if ($null -eq $local:Node) { continue }
+                    $local:Node.PSObject.TypeNames.Insert(0, "Safeguard.ClusterNodeConnectivity")
+                    $local:Node
+                }
+            }
+            else
+            {
+                $local:CategoryHealth = $local:MemberHealth.$Category
+                if ($null -eq $local:CategoryHealth) { continue }
+                $local:CategoryHealth.PSObject.TypeNames.Insert(0, "Safeguard.ClusterHealthStatus")
+                $local:CategoryHealth
+            }
         }
     }
     else
     {
-        $local:Health | Format-List
+        foreach ($local:MemberHealth in $local:Health)
+        {
+            $local:MemberHealth.PSObject.TypeNames.Insert(0, "Safeguard.ClusterHealth")
+            $local:MemberHealth
+        }
     }
 }
 
