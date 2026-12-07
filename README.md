@@ -897,6 +897,7 @@ Remove-SafeguardAssetPartitionOwner "Unix Servers" -UserList "local\Dave" -Group
 - `Get-SafeguardAccessPolicyScopeItem`
 - `Set-SafeguardAccessPolicyScopeItem`
 - `Get-SafeguardAccessPolicyAccessRequestProperty`
+- `Set-SafeguardAccessPolicyAccessRequestProperty`
 - `Get-SafeguardAccessPolicySessionProperty`
 - `Get-SafeguardPolicyAsset`
 - `Find-SafeguardPolicyAsset`

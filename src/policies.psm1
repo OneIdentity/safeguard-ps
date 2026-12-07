@@ -663,10 +663,11 @@ function Get-SafeguardAccessPolicyScopeItem
 
 <#
 .SYNOPSIS
-Get access request properties of an access policies in Safeguard via the Web API.
+Get the access request properties of a Safeguard access policy.
 
 .DESCRIPTION
 Access request properties of an access policy are the settings configured for the access being requested.
+Use Set-SafeguardAccessPolicyAccessRequestProperty to replace these settings.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -691,6 +692,9 @@ Get-SafeguardAccessPolicyAccessRequestProperty testAccessPolicy
 
 .EXAMPLE
 Get-SafeguardAccessPolicyAccessRequestProperty 123
+
+.LINK
+Set-SafeguardAccessPolicyAccessRequestProperty
 #>
 function Get-SafeguardAccessPolicyAccessRequestProperty
 {
@@ -706,7 +710,6 @@ function Get-SafeguardAccessPolicyAccessRequestProperty
         [object]$PolicyToGet
     )
 
-    $local:AccessPolicy
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
@@ -1859,6 +1862,163 @@ function Edit-SafeguardAccessPolicy
 
         Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core PUT "AccessPolicies/$($AccessPolicyObject.Id)" -Body $AccessPolicyObject
     }
+}
+
+<#
+.SYNOPSIS
+Replace the access request properties of a Safeguard access policy.
+
+.DESCRIPTION
+Replaces the complete AccessRequestProperties subobject, without merging omitted fields
+from the current policy. Read the current properties first if you want to retain any of
+their values. The cmdlet reads and updates the full policy to preserve settings outside
+this subobject, including scope, approvers, and session properties.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+A string containing the bearer token to be used with Safeguard Web API.
+
+.PARAMETER Insecure
+Ignore verification of Safeguard appliance SSL certificate.
+
+.PARAMETER PolicyToEdit
+The ID, name, or object with an Id of the policy to update. Use the ID if the name
+is ambiguous.
+
+.PARAMETER AccessRequestProperties
+A mandatory API-shaped object or dictionary, such as the output of
+Get-SafeguardAccessPolicyAccessRequestProperty. Include AccessRequestType and all values
+you want to retain. Current fields include SessionAccessAccountType, SessionAccessAccounts,
+AllowLinkedAccountPasswordAccess, AllowSimultaneousAccess, MaximumSimultaneousReleases,
+ChangePasswordAfterCheckin, ChangeSshKeyAfterCheckin, IncludePasswordRelease,
+IncludeSshKeyRelease, TerminateExpiredSessions, PassphraseProtectSshKey, UseAltLoginName,
+LinkedAccountScopeFiltering, and EnableGroupElevationSelection. Supported fields and
+combinations depend on the appliance version and request type.
+
+.PARAMETER SessionAccessAccounts
+Optional directory account IDs, names, or objects with an Id for a policy-specific
+session account list on an asset-scoped policy. Use asset\account to qualify an account
+with its directory asset when the account name is not globally unique. When supplied,
+this parameter sets SessionAccessAccountType to PolicySpecific and overrides the object's
+SessionAccessAccounts. Pass @() to send an empty list. If the appliance requires at least
+one account for PolicySpecific, it rejects the update. To clear on such appliances, set
+an applicable non-PolicySpecific type and an empty list in AccessRequestProperties
+and omit this parameter. If omitted, the account type and list are used as provided in
+AccessRequestProperties.
+
+.INPUTS
+None.
+
+.OUTPUTS
+The updated access policy returned by the Safeguard Web API.
+
+.EXAMPLE
+$properties = Get-SafeguardAccessPolicyAccessRequestProperty "SSH Access"
+$properties.TerminateExpiredSessions = $true
+Set-SafeguardAccessPolicyAccessRequestProperty "SSH Access" -AccessRequestProperties $properties
+
+Replace the access request properties with the modified object returned by the getter.
+
+.EXAMPLE
+$properties = Get-SafeguardAccessPolicyAccessRequestProperty 123
+Set-SafeguardAccessPolicyAccessRequestProperty 123 -AccessRequestProperties $properties `
+    -SessionAccessAccounts 456, "example.domain\svc-backup"
+
+Set policy-specific session accounts on an asset-scoped session policy.
+
+.EXAMPLE
+$properties = Get-SafeguardAccessPolicyAccessRequestProperty 123
+Set-SafeguardAccessPolicyAccessRequestProperty 123 -AccessRequestProperties $properties -SessionAccessAccounts @()
+
+Clear the list on an appliance that accepts an empty policy-specific account list.
+
+.EXAMPLE
+$properties = Get-SafeguardAccessPolicyAccessRequestProperty 123
+$properties.SessionAccessAccountType = "UserSupplied"
+$properties.SessionAccessAccounts = @()
+Set-SafeguardAccessPolicyAccessRequestProperty 123 -AccessRequestProperties $properties
+
+Switch an asset-scoped session policy to user-supplied credentials and remove its existing
+policy-specific accounts. Do not pass -SessionAccessAccounts when changing the account type.
+
+.LINK
+Get-SafeguardAccessPolicyAccessRequestProperty
+#>
+function Set-SafeguardAccessPolicyAccessRequestProperty
+{
+    [CmdletBinding(PositionalBinding=$false)]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true,Position=0)]
+        [ValidateNotNullOrEmpty()]
+        [object]$PolicyToEdit,
+        [Parameter(Mandatory=$true)]
+        [ValidateNotNull()]
+        [object]$AccessRequestProperties,
+        [Parameter(Mandatory=$false)]
+        [ValidateNotNull()]
+        [object[]]$SessionAccessAccounts
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    # Copy the entire shape so convenience overrides do not mutate the caller's object.
+    $local:Properties = [ordered]@{}
+    if ($AccessRequestProperties -is [System.Collections.IDictionary])
+    {
+        foreach ($local:Entry in $AccessRequestProperties.GetEnumerator())
+        {
+            if ($local:Entry.Key -isnot [string] -or [string]::IsNullOrWhiteSpace($local:Entry.Key))
+            {
+                throw "AccessRequestProperties must contain only non-empty property names."
+            }
+            $local:Properties[$local:Entry.Key] = $local:Entry.Value
+        }
+    }
+    elseif ($AccessRequestProperties -is [PSCustomObject])
+    {
+        foreach ($local:Property in $AccessRequestProperties.PSObject.Properties)
+        {
+            $local:Properties[$local:Property.Name] = $local:Property.Value
+        }
+    }
+    else
+    {
+        throw "AccessRequestProperties must be an API-shaped object or dictionary."
+    }
+    if ($local:Properties.AccessRequestType -isnot [string] -or [string]::IsNullOrWhiteSpace($local:Properties.AccessRequestType))
+    {
+        throw "AccessRequestProperties must include a non-empty AccessRequestType string."
+    }
+
+    $local:Connection = @{ AccessToken = $AccessToken; Appliance = $Appliance; Insecure = $Insecure }
+    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId @local:Connection $PolicyToEdit
+    if ($PSBoundParameters.ContainsKey("SessionAccessAccounts"))
+    {
+        $local:Properties.SessionAccessAccountType = "PolicySpecific"
+        $local:Properties.SessionAccessAccounts = @(foreach ($local:Account in $SessionAccessAccounts)
+        {
+            if (-not $local:Account -or ($local:Account -is [string] -and [string]::IsNullOrWhiteSpace($local:Account)))
+            {
+                throw "SessionAccessAccounts must contain only non-empty account references."
+            }
+            $local:PolicyAccount = Get-SafeguardPolicyAccount @local:Connection -AccountToGet $local:Account
+            # The API validates the parent asset ID as well as the account ID.
+            @{ Id = $local:PolicyAccount.Id; Asset = @{ Id = $local:PolicyAccount.Asset.Id } }
+        })
+    }
+
+    $local:Policy = Get-SafeguardAccessPolicy @local:Connection -PolicyToGet $local:AccessPolicyId
+    $local:Policy | Add-Member -NotePropertyName AccessRequestProperties -NotePropertyValue $local:Properties -Force
+    Edit-SafeguardAccessPolicy @local:Connection -AccessPolicyObject $local:Policy
 }
 
 <#
