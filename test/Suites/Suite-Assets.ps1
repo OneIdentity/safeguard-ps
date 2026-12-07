@@ -124,6 +124,27 @@
             $null -ne $asset2.Id
         }
 
+        Test-SgPsAssert "Get-SafeguardAsset pages assets with field projection" {
+            $first = @(Get-SafeguardAsset -Insecure -Page 0 -Limit 1 -Fields Id,Name)
+            $second = @(Get-SafeguardAsset -Insecure -Page 1 -Limit 1 -Fields Id,Name)
+            $first.Count -eq 1 -and $second.Count -eq 1 -and $null -ne $first[0].Id -and
+                $null -ne $second[0].Id -and $first[0].Id -ne $second[0].Id -and
+                $first[0].Name -and $null -eq $second[0].PSObject.Properties["NetworkAddress"]
+        }
+
+        Test-SgPsAssert "Get-SafeguardAsset without paging matches the appliance default list" {
+            Test-SgPsDefaultListMatchesApi -RelativeUrl Assets -GetDefault { Get-SafeguardAsset -Insecure -Fields Id }
+        }
+
+        Test-SgPsAssert "Get-SafeguardAsset paging loop returns every asset exactly once" {
+            Test-SgPsPagedListComplete -RelativeUrl Assets -GetPage {
+                param($Page, $Limit) Get-SafeguardAsset -Insecure -Page $Page -Limit $Limit -Fields Id }
+        }
+
+        Test-SgPsAssertThrows "Get-SafeguardAsset rejects paging for a single asset" {
+            Get-SafeguardAsset -Insecure -AssetToGet $Context.SuiteData["AssetId"] -Limit 1
+        } -ExpectedMessage "Parameter set cannot be resolved"
+
         # --- Remove-SafeguardAsset ---
         Test-SgPsAssert "Remove-SafeguardAsset deletes an asset" {
             Remove-SafeguardAsset -Insecure $Context.SuiteData["Asset2Id"]

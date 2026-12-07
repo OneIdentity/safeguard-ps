@@ -586,6 +586,13 @@ An integer containing the ID of the asset to get or a string containing the name
 .PARAMETER Fields
 An array of the asset property names to return.
 
+.PARAMETER Page
+Zero-based page index for listing assets, including within an asset partition.
+Omit to use the appliance default.
+
+.PARAMETER Limit
+Maximum number of assets per page. Must be positive. Omit to use the appliance default.
+
 .INPUTS
 None.
 
@@ -597,10 +604,13 @@ Get-SafeguardAsset -AccessToken $token -Appliance 10.5.32.54 -Insecure
 
 .EXAMPLE
 Get-SafeguardAsset -Fields Id,Name,NetworkAddress
+
+.EXAMPLE
+Get-SafeguardAsset -AssetPartition "Production" -Page 0 -Limit 50 -Fields Id,Name
 #>
 function Get-SafeguardAsset
 {
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName="List")]
     Param(
         [Parameter(Mandatory=$false)]
         [string]$Appliance,
@@ -612,20 +622,23 @@ function Get-SafeguardAsset
         [object]$AssetPartition,
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
-        [Parameter(Mandatory=$false,Position=0)]
+        [Parameter(Mandatory=$true,Position=0,ParameterSetName="ByAsset")]
         [object]$AssetToGet,
         [Parameter(Mandatory=$false)]
-        [string[]]$Fields
+        [string[]]$Fields,
+        [Parameter(ParameterSetName="List")]
+        [ValidateRange(0,2147483647)]
+        [int]$Page,
+        [Parameter(ParameterSetName="List")]
+        [ValidateRange(1,2147483647)]
+        [int]$Limit
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    $local:Parameters = $null
-    if ($Fields)
-    {
-        $local:Parameters = @{ fields = ($Fields -join ",")}
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function New-SafeguardListQueryParameter
+    $local:Parameters = (New-SafeguardListQueryParameter $PSBoundParameters)
 
     Import-Module -Name "$PSScriptRoot\assetpartitions.psm1" -Scope Local
     $AssetPartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
@@ -1661,6 +1674,13 @@ An integer containing the ID of the account to get or a string containing the na
 .PARAMETER Fields
 An array of the account property names to return.
 
+.PARAMETER Page
+Zero-based page index for listing accounts, including within an asset or asset
+partition. Omit to use the appliance default.
+
+.PARAMETER Limit
+Maximum number of accounts per page. Must be positive. Omit to use the appliance default.
+
 .INPUTS
 None.
 
@@ -1672,10 +1692,13 @@ Get-SafeguardAssetAccount -AccessToken $token -Appliance 10.5.32.54 -Insecure wi
 
 .EXAMPLE
 Get-SafeguardAssetAccount -AccountToGet oracle -Fields Asset.Id,Id,Asset.Name,Name
+
+.EXAMPLE
+Get-SafeguardAssetAccount -AssetToGet windows.blah.corp -Page 1 -Limit 50 -Fields Id,Name
 #>
 function Get-SafeguardAssetAccount
 {
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName="List")]
     Param(
         [Parameter(Mandatory=$false)]
         [string]$Appliance,
@@ -1689,20 +1712,23 @@ function Get-SafeguardAssetAccount
         [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$false,Position=0)]
         [object]$AssetToGet,
-        [Parameter(Mandatory=$false,Position=1)]
+        [Parameter(Mandatory=$true,Position=1,ParameterSetName="ByAccount")]
         [object]$AccountToGet,
         [Parameter(Mandatory=$false)]
-        [string[]]$Fields
+        [string[]]$Fields,
+        [Parameter(ParameterSetName="List")]
+        [ValidateRange(0,2147483647)]
+        [int]$Page,
+        [Parameter(ParameterSetName="List")]
+        [ValidateRange(1,2147483647)]
+        [int]$Limit
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    $local:Parameters = $null
-    if ($Fields)
-    {
-        $local:Parameters = @{ fields = ($Fields -join ",")}
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function New-SafeguardListQueryParameter
+    $local:Parameters = (New-SafeguardListQueryParameter $PSBoundParameters)
 
     if ($PSBoundParameters.ContainsKey("AccountToGet"))
     {

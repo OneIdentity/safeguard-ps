@@ -33,6 +33,36 @@
             @($users).Count -gt 0
         }
 
+        Test-SgPsAssert "Get-SafeguardUser returns consecutive zero-based pages with field projection" {
+            $users = @(Get-SafeguardUser -Insecure -Fields Id,Name)
+            $first = @(Get-SafeguardUser -Insecure -Limit 1 -Fields Id,Name)
+            $second = @(Get-SafeguardUser -Insecure -Page 1 -Limit 1 -Fields Id,Name)
+            $users.Count -ge 2 -and $first.Count -eq 1 -and $second.Count -eq 1 -and
+                $first[0].Id -eq $users[0].Id -and $second[0].Id -eq $users[1].Id -and
+                $first[0].Name -eq $users[0].Name -and $null -eq $second[0].PSObject.Properties["FirstName"]
+        }
+
+        Test-SgPsAssert "Get-SafeguardUser without paging matches the appliance default list" {
+            Test-SgPsDefaultListMatchesApi -RelativeUrl Users -GetDefault { Get-SafeguardUser -Insecure -Fields Id }
+        }
+
+        Test-SgPsAssert "Get-SafeguardUser paging loop returns every user exactly once" {
+            Test-SgPsPagedListComplete -RelativeUrl Users -GetPage {
+                param($Page, $Limit) Get-SafeguardUser -Insecure -Page $Page -Limit $Limit -Fields Id }
+        }
+
+        Test-SgPsAssertThrows "Get-SafeguardUser rejects a negative page" {
+            Get-SafeguardUser -Insecure -Page -1
+        } -ExpectedMessage "parameter 'Page'"
+
+        Test-SgPsAssertThrows "Get-SafeguardUser rejects a zero page size" {
+            Get-SafeguardUser -Insecure -Limit 0
+        } -ExpectedMessage "parameter 'Limit'"
+
+        Test-SgPsAssertThrows "Get-SafeguardUser rejects paging for a single user" {
+            Get-SafeguardUser -Insecure -UserToGet Admin -Page 0
+        } -ExpectedMessage "Parameter set cannot be resolved"
+
         # --- New-SafeguardUser ---
         Test-SgPsAssert "New-SafeguardUser creates a local user" {
             $secPwd = ConvertTo-SecureString $testPassword -AsPlainText -Force

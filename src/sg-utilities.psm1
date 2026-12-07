@@ -47,6 +47,26 @@ function Split-SafeguardQualifiedName
     [pscustomobject]@{ Parent = $null; Name = $Value }
 }
 
+function New-SafeguardListQueryParameter
+{
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    Param(
+        [Parameter(Mandatory=$true,Position=0)]
+        [System.Collections.Generic.IDictionary[string,object]]$BoundParameters
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    # Only bound paging values are sent so omitted options keep the appliance default page.
+    $local:Parameters = @{}
+    if ($BoundParameters.ContainsKey("Fields") -and $BoundParameters["Fields"]) { $local:Parameters["fields"] = ($BoundParameters["Fields"] -join ",") }
+    if ($BoundParameters.ContainsKey("Page")) { $local:Parameters["page"] = $BoundParameters["Page"] }
+    if ($BoundParameters.ContainsKey("Limit")) { $local:Parameters["limit"] = $BoundParameters["Limit"] }
+    $local:Parameters
+}
+
 function Out-SafeguardExceptionIfPossible
 {
     [CmdletBinding()]

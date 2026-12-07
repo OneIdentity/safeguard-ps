@@ -282,6 +282,15 @@ Ignore verification of Safeguard appliance SSL certificate.
 .PARAMETER A2aToGet
 An integer containing the ID of the A2A registration to get or a string containing the name.
 
+.PARAMETER Fields
+An array of the A2A registration property names to return.
+
+.PARAMETER Page
+Zero-based page index for listing registrations. Omit to use the appliance default.
+
+.PARAMETER Limit
+Maximum number of registrations per page. Must be positive. Omit to use the appliance default.
+
 .INPUTS
 None.
 
@@ -293,10 +302,13 @@ Get-SafeguardA2a -AccessToken $token -Appliance 10.5.32.54 -Insecure
 
 .EXAMPLE
 Get-SafeguardA2a "Ticket System"
+
+.EXAMPLE
+Get-SafeguardA2a -Page 0 -Limit 50 -Fields Id,AppName
 #>
 function Get-SafeguardA2a
 {
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName="List")]
     Param(
         [Parameter(Mandatory=$false)]
         [string]$Appliance,
@@ -304,21 +316,34 @@ function Get-SafeguardA2a
         [object]$AccessToken,
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
-        [Parameter(Mandatory=$false,Position=0)]
-        [object]$A2aToGet
+        [Parameter(Mandatory=$true,Position=0,ParameterSetName="ByRegistration")]
+        [object]$A2aToGet,
+        [Parameter(Mandatory=$false)]
+        [string[]]$Fields,
+        [Parameter(ParameterSetName="List")]
+        [ValidateRange(0,2147483647)]
+        [int]$Page,
+        [Parameter(ParameterSetName="List")]
+        [ValidateRange(1,2147483647)]
+        [int]$Limit
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function New-SafeguardListQueryParameter
+    $local:Parameters = (New-SafeguardListQueryParameter $PSBoundParameters)
+
     if ($PSBoundParameters.ContainsKey("A2aToGet"))
     {
         $local:A2aId = (Resolve-SafeguardA2aId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $A2aToGet)
-        Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "A2ARegistrations/$($local:A2aId)"
+        Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "A2ARegistrations/$($local:A2aId)" `
+            -Parameters $local:Parameters
     }
     else
     {
-        Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "A2ARegistrations"
+        Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "A2ARegistrations" `
+            -Parameters $local:Parameters
     }
 }
 

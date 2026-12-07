@@ -1226,6 +1226,88 @@ function Test-SgPsSpsConfigured {
 }
 
 # ============================================================================
+# Paging Helpers
+# ============================================================================
+
+function Test-SgPsDefaultListMatchesApi {
+    <#
+    .SYNOPSIS
+        Returns $true when an unpaged list cmdlet returns the same Ids, in order,
+        as the raw API endpoint with no paging parameters.
+
+    .PARAMETER RelativeUrl
+        Core list endpoint backing the cmdlet (e.g., "Users").
+
+    .PARAMETER GetDefault
+        Script block that calls the cmdlet without -Page/-Limit and with -Fields Id.
+
+    .EXAMPLE
+        Test-SgPsDefaultListMatchesApi -RelativeUrl Users -GetDefault { Get-SafeguardUser -Insecure -Fields Id }
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$RelativeUrl,
+
+        [Parameter(Mandatory)]
+        [scriptblock]$GetDefault
+    )
+
+    $cmdletIds = @(& $GetDefault | ForEach-Object { $_.Id })
+    $apiIds = @(Invoke-SgPsApi -Service Core -Method Get -RelativeUrl $RelativeUrl `
+        -Parameters @{ fields = "Id" } | ForEach-Object { $_.Id })
+    return ($cmdletIds.Count -gt 0 -and ($cmdletIds -join ",") -eq ($apiIds -join ","))
+}
+
+function Test-SgPsPagedListComplete {
+    <#
+    .SYNOPSIS
+        Returns $true when walking a paged list cmdlet until an empty page yields
+        every object reported by the endpoint's count exactly once, over multiple pages.
+
+    .PARAMETER RelativeUrl
+        Core list endpoint backing the cmdlet (e.g., "Users"), used for count=true.
+
+    .PARAMETER GetPage
+        Script block with param($Page, $Limit) that calls the cmdlet with -Fields Id.
+        Its result must be assigned directly, not wrapped in @(), so an empty page
+        has a Count of zero.
+
+    .EXAMPLE
+        Test-SgPsPagedListComplete -RelativeUrl Users -GetPage {
+            param($Page, $Limit) Get-SafeguardUser -Insecure -Page $Page -Limit $Limit -Fields Id }
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$RelativeUrl,
+
+        [Parameter(Mandatory)]
+        [scriptblock]$GetPage
+    )
+
+    $total = [int](Invoke-SgPsApi -Service Core -Method Get -RelativeUrl $RelativeUrl `
+        -Parameters @{ count = $true })
+    if ($total -lt 2) {
+        throw "Paging check for '$RelativeUrl' needs at least two objects; found $total."
+    }
+    # A page size of about a third of the total forces several pages without many requests.
+    $limit = [int][Math]::Max(1, [Math]::Ceiling($total / 3))
+    $ids = New-Object System.Collections.Generic.List[object]
+    $pages = 0
+    while ($pages -le $total) {
+        $batch = & $GetPage $pages $limit
+        if ($batch.Count -eq 0) { break }
+        foreach ($item in $batch) { $ids.Add($item.Id) }
+        $pages++
+    }
+    return ($pages -gt 1 -and $ids.Count -eq $total -and
+        @($ids | Select-Object -Unique).Count -eq $total)
+}
+
+# ============================================================================
 # Module Exports
 # ============================================================================
 
@@ -1256,6 +1338,10 @@ Export-ModuleMember -Function @(
     'Test-SgPsAssertContains'
     'Test-SgPsAssertThrows'
     'Test-SgPsSkip'
+
+    # Paging
+    'Test-SgPsDefaultListMatchesApi'
+    'Test-SgPsPagedListComplete'
 
     # Suite execution
     'Invoke-SgPsTestSuite'

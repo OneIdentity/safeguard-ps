@@ -98,6 +98,40 @@
             $null -ne $account.Id -and $account.Name -eq $testAccount
         }
 
+        Test-SgPsAssert "Get-SafeguardAssetAccount pages accounts across assets" {
+            $first = @(Get-SafeguardAssetAccount -Insecure -Page 0 -Limit 1 -Fields Id,Name)
+            $second = @(Get-SafeguardAssetAccount -Insecure -Page 1 -Limit 1 -Fields Id,Name)
+            $first.Count -eq 1 -and $second.Count -eq 1 -and $null -ne $first[0].Id -and
+                $null -ne $second[0].Id -and $first[0].Id -ne $second[0].Id -and
+                $second[0].Name -and $null -eq $second[0].PSObject.Properties["Description"]
+        }
+
+        Test-SgPsAssert "Get-SafeguardAssetAccount without paging matches the appliance default list" {
+            Test-SgPsDefaultListMatchesApi -RelativeUrl AssetAccounts -GetDefault {
+                Get-SafeguardAssetAccount -Insecure -Fields Id }
+        }
+
+        Test-SgPsAssert "Get-SafeguardAssetAccount paging loop returns every account exactly once" {
+            Test-SgPsPagedListComplete -RelativeUrl AssetAccounts -GetPage {
+                param($Page, $Limit) Get-SafeguardAssetAccount -Insecure -Page $Page -Limit $Limit -Fields Id }
+        }
+
+        Test-SgPsAssert "Asset and account paging respect partition scope" {
+            $partitionId = $Context.SuiteData["ScopedPartitionId"]
+            $assets = @(Get-SafeguardAsset -Insecure -AssetPartitionId $partitionId -Page 0 -Limit 1 -Fields Id)
+            $accounts = @(Get-SafeguardAssetAccount -Insecure -AssetPartitionId $partitionId -Page 0 -Limit 1 -Fields Id)
+            # Direct assignment preserves the empty array emitted by Invoke-SafeguardMethod.
+            $emptyAssetPage = Get-SafeguardAsset -Insecure -AssetPartitionId $partitionId -Page 1 -Limit 1
+            $emptyAccountPage = Get-SafeguardAssetAccount -Insecure -AssetPartitionId $partitionId -Page 1 -Limit 1
+            $assets.Count -eq 1 -and $assets[0].Id -eq $Context.SuiteData["ScopedAssetId"] -and
+                $accounts.Count -eq 1 -and $accounts[0].Id -eq $Context.SuiteData["ScopedAccountId"] -and
+                $emptyAssetPage.Count -eq 0 -and $emptyAccountPage.Count -eq 0
+        }
+
+        Test-SgPsAssertThrows "Get-SafeguardAssetAccount rejects paging for a single account" {
+            Get-SafeguardAssetAccount -Insecure -AccountToGet $Context.SuiteData["AccountId"] -Page 0
+        } -ExpectedMessage "Parameter set cannot be resolved"
+
         # --- Get-SafeguardAssetAccount by asset and account ---
         Test-SgPsAssert "Get-SafeguardAssetAccount by asset and account ID" {
             $account = Get-SafeguardAssetAccount -Insecure $assetId $Context.SuiteData["AccountId"]
@@ -199,6 +233,19 @@
             }
 
             $null -ne $account2.Id
+        }
+
+        Test-SgPsAssert "Get-SafeguardAssetAccount pages accounts of a specific asset" {
+            $first = @(Get-SafeguardAssetAccount -Insecure $assetId -Page 0 -Limit 1 -Fields Id)
+            $second = @(Get-SafeguardAssetAccount -Insecure $assetId -Page 1 -Limit 1 -Fields Id)
+            $expectedIds = @($Context.SuiteData["AccountId"], $Context.SuiteData["Account2Id"])
+            $first.Count -eq 1 -and $second.Count -eq 1 -and $first[0].Id -ne $second[0].Id -and
+                $first[0].Id -in $expectedIds -and $second[0].Id -in $expectedIds
+        }
+
+        Test-SgPsAssert "Get-SafeguardAssetAccount paging loop returns every account of a specific asset" {
+            Test-SgPsPagedListComplete -RelativeUrl "Assets/$assetId/Accounts" -GetPage {
+                param($Page, $Limit) Get-SafeguardAssetAccount -Insecure $assetId -Page $Page -Limit $Limit -Fields Id }
         }
 
         # --- Remove-SafeguardAssetAccount ---
