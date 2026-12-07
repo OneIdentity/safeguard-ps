@@ -1902,10 +1902,9 @@ Optional directory account IDs, names, or objects with an Id for a policy-specif
 session account list on an asset-scoped policy. Use asset\account to qualify an account
 with its directory asset when the account name is not globally unique. When supplied,
 this parameter sets SessionAccessAccountType to PolicySpecific and overrides the object's
-SessionAccessAccounts. Pass @() to send an empty list. If the appliance requires at least
-one account for PolicySpecific, it rejects the update. To clear on such appliances, set
-an applicable non-PolicySpecific type and an empty list in AccessRequestProperties
-and omit this parameter. If omitted, the account type and list are used as provided in
+SessionAccessAccounts. To remove policy-specific accounts, set an applicable
+non-PolicySpecific type and an empty list in AccessRequestProperties and omit this
+parameter. If omitted, the account type and list are used as provided in
 AccessRequestProperties.
 
 .INPUTS
@@ -1927,12 +1926,6 @@ Set-SafeguardAccessPolicyAccessRequestProperty 123 -AccessRequestProperties $pro
     -SessionAccessAccounts 456, "example.domain\svc-backup"
 
 Set policy-specific session accounts on an asset-scoped session policy.
-
-.EXAMPLE
-$properties = Get-SafeguardAccessPolicyAccessRequestProperty 123
-Set-SafeguardAccessPolicyAccessRequestProperty 123 -AccessRequestProperties $properties -SessionAccessAccounts @()
-
-Clear the list on an appliance that accepts an empty policy-specific account list.
 
 .EXAMPLE
 $properties = Get-SafeguardAccessPolicyAccessRequestProperty 123

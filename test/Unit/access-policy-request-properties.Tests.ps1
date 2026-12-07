@@ -40,8 +40,11 @@ Describe 'Set-SafeguardAccessPolicyAccessRequestProperty' {
         }
     }
 
-    It 'sends an explicit empty PolicySpecific account list even if the replacement specifies other accounts' {
+    It 'replaces the supplied account type and list without mutating the input' {
         Mock Invoke-SafeguardMethod { throw "Unexpected request: $Method $RelativeUrl" } -ModuleName policies
+        Mock Invoke-SafeguardMethod {
+            [pscustomobject]@{ Id = 456; Name = 'svc-account'; Asset = @{ Id = 5 } }
+        } -ModuleName policies -ParameterFilter { $Method -eq 'GET' -and $RelativeUrl -eq 'PolicyAccounts/456' }
         Mock Invoke-SafeguardMethod {
             [pscustomobject]@{
                 Id = 123
@@ -61,10 +64,12 @@ Describe 'Set-SafeguardAccessPolicyAccessRequestProperty' {
             SessionAccessAccountType = 'UserSupplied'
             SessionAccessAccounts = @(@{ Id = 789; Asset = @{ Id = 6 } })
         }
-        $updated = Set-SafeguardAccessPolicyAccessRequestProperty 123 -AccessRequestProperties $properties -SessionAccessAccounts @()
+        $updated = Set-SafeguardAccessPolicyAccessRequestProperty 123 -AccessRequestProperties $properties -SessionAccessAccounts 456
 
         $updated.AccessRequestProperties.SessionAccessAccountType | Should -BeExactly 'PolicySpecific'
-        ConvertTo-Json -InputObject $updated.AccessRequestProperties.SessionAccessAccounts -Depth 100 -Compress | Should -BeExactly '[]'
+        $updated.AccessRequestProperties.SessionAccessAccounts.Count | Should -Be 1
+        $updated.AccessRequestProperties.SessionAccessAccounts[0].Id | Should -Be 456
+        $updated.AccessRequestProperties.SessionAccessAccounts[0].Asset.Id | Should -Be 5
         $properties.SessionAccessAccounts[0].Id | Should -Be 789
         $properties.SessionAccessAccountType | Should -BeExactly 'UserSupplied'
         Should -Invoke Invoke-SafeguardMethod -ModuleName policies -Times 1 -Exactly -ParameterFilter {

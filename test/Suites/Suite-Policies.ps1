@@ -852,31 +852,6 @@
             ($readback | ConvertTo-Json -Depth 100 -Compress) -ceq ($beforeErrors | ConvertTo-Json -Depth 100 -Compress)
         }
 
-        $clearError = $null
-        try {
-            $clearResult = Set-SafeguardAccessPolicyAccessRequestProperty -Insecure $requestPolicyId `
-                -AccessRequestProperties $beforeErrors -SessionAccessAccounts @()
-        }
-        catch {
-            $clearError = $_
-        }
-        if ($clearError.Exception.Message -match '60478:') {
-            Test-SgPsSkip "An empty PolicySpecific session account list persists" "The appliance requires at least one PolicySpecific account (60478)."
-            Test-SgPsAssert "The appliance rejection leaves the existing session accounts in place" {
-                $readback = Get-SafeguardAccessPolicyAccessRequestProperty -Insecure $requestPolicyId
-                $readback.SessionAccessAccountType -eq "PolicySpecific" -and
-                    (($readback.SessionAccessAccounts.Id | Sort-Object) -join ",") -eq ($expectedAccountIds -join ",")
-            }
-        } else {
-            Test-SgPsAssert "An empty PolicySpecific session account list persists" {
-                if ($clearError) { throw $clearError }
-                $readback = Get-SafeguardAccessPolicyAccessRequestProperty -Insecure $requestPolicyId
-                $clearResult.AccessRequestProperties.SessionAccessAccountType -eq "PolicySpecific" -and
-                    $clearResult.AccessRequestProperties.SessionAccessAccounts.Count -eq 0 -and
-                    $readback.SessionAccessAccountType -eq "PolicySpecific" -and $readback.SessionAccessAccounts.Count -eq 0
-            }
-        }
-
         Test-SgPsAssert "Replacing the account type and list clears the accounts and preserves unrelated policy settings" {
             $replacement.SessionAccessAccounts = @()
             Set-SafeguardAccessPolicyAccessRequestProperty -Insecure $requestPolicyId -AccessRequestProperties $replacement | Out-Null
