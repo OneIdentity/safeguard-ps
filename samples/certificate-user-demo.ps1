@@ -21,14 +21,15 @@ $local:CertificateData = (Join-Path $PSScriptRoot (Join-Path "data" "CERTS"))
 $local:RootCAFile = (Join-Path $local:CertificateData "RootCA.cer")
 $local:IntermediateCAFile = (Join-Path $local:CertificateData "IntermediateCA.cer")
 $local:UserCertFile = (Join-Path $local:CertificateData "UserCert.pfx")
+$local:UserPublicCertFile = (Join-Path $local:CertificateData "UserCert.cer")
 
 Write-Host -ForegroundColor Yellow "Installing Root CA"
 $local:RootCA = (Install-SafeguardTrustedCertificate -Appliance $Appliance -AccessToken $local:AccessToken -Insecure $local:RootCAFile)
 Write-Host -ForegroundColor Yellow "Installing Intermediate CA"
 $local:IntermediateCA = (Install-SafeguardTrustedCertificate -Appliance $Appliance -AccessToken $local:AccessToken -Insecure $local:IntermediateCAFile)
 
-Write-Host -ForegroundColor Yellow "Creating certificate user--need password for PFX (just the single letter 'a')"
-New-SafeguardUser -Appliance $Appliance -AccessToken $local:AccessToken -Insecure "certificate" "CertyMcCertface" -Thumbprint (Get-PfxCertificate $local:UserCertFile).Thumbprint
+Write-Host -ForegroundColor Yellow "Creating certificate user from the public certificate file"
+New-SafeguardUser -Appliance $Appliance -AccessToken $local:AccessToken -Insecure "certificate" "CertyMcCertface" -CertificateFile $local:UserPublicCertFile
 if ($PSVersionTable.Platform -ne "Unix")
 {
     Write-Host -ForegroundColor Yellow "Trying to authenticate as certificate user--need password for PFX (just the single letter 'a')"

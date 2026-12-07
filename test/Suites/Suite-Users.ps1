@@ -12,18 +12,25 @@
         $testUser2Renamed = "${prefix}_User2Renamed"
         $testCertUser = "${prefix}_CertUser"
         $testPassword = "Test1234!abcXYZ"
+        $certInputUsers = @{
+            Pem = "${prefix}_CertPemUser"; Der = "${prefix}_CertDerUser"; Object = "${prefix}_CertObjUser"
+            Alias = "${prefix}_CertAliasUser"; Rejected = "${prefix}_CertRejectedUser"
+        }
 
         # Pre-cleanup: remove stale objects from previous failed runs
         Remove-SgPsStaleTestObject -Collection "Users" -Name $testUser
         Remove-SgPsStaleTestObject -Collection "Users" -Name $testUser2
         Remove-SgPsStaleTestObject -Collection "Users" -Name $testUser2Renamed
         Remove-SgPsStaleTestObject -Collection "Users" -Name $testCertUser
+        foreach ($name in $certInputUsers.Values) { Remove-SgPsStaleTestObject -Collection "Users" -Name $name }
 
         $Context.SuiteData["TestUser"] = $testUser
         $Context.SuiteData["TestUser2"] = $testUser2
         $Context.SuiteData["TestUser2Renamed"] = $testUser2Renamed
         $Context.SuiteData["TestCertUser"] = $testCertUser
         $Context.SuiteData["TestPassword"] = $testPassword
+        $Context.SuiteData["CertInputUsers"] = $certInputUsers
+        $Context.SuiteData["CertDir"] = Join-Path $Context.TestRoot "TestData\CERTS"
     }
 
     Execute = {
@@ -199,6 +206,133 @@
             $readback.AllowPersonalAccounts -eq $true -and
                 $readback.PrimaryAuthenticationProvider.Id -eq -2 -and
                 $readback.PrimaryAuthenticationProvider.Identity -eq $thumbprint
+        }
+
+        # --- New-SafeguardUser certificate file / object inputs ---
+        $certDir = $Context.SuiteData["CertDir"]
+        $certInputUsers = $Context.SuiteData["CertInputUsers"]
+        # Expected thumbprints are computed independently with the .NET loader
+        $expectedThumbprint = {
+            param($Path)
+            $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($Path)
+            try { $c.Thumbprint } finally { $c.Dispose() }
+        }
+        $userAbsent = {
+            param($Name)
+            # Find-SafeguardUser emits an empty result as a single array object, so filter rather than count
+            $found = Find-SafeguardUser -Insecure -QueryFilter "Name eq '$Name'"
+            @($found | Where-Object { $null -ne $_ -and $_.Name -eq $Name }).Count -eq 0
+        }
+        $newCertInputUser = {
+            param($Key, [hashtable]$CertArgs)
+            $name = $certInputUsers[$Key]
+            $user = New-SafeguardUser -Insecure -Provider Certificate -NewUserName $name @CertArgs
+            $Context.SuiteData["CertInputUserId_$Key"] = $user.Id
+            $cleanupKey = "CertInputUserId_$Key"
+            Register-SgPsTestCleanup -Description "Delete test user $name" -Action {
+                param($Ctx)
+                try { Remove-SafeguardUser -Insecure $Ctx.SuiteData[$cleanupKey] } catch {}
+            }.GetNewClosure()
+            $user
+        }
+
+        Test-SgPsAssert "New-SafeguardUser -CertificateFile derives the thumbprint from a PEM file" {
+            $pem = Join-Path $certDir "UserCert.pem"
+            $expected = & $expectedThumbprint $pem
+            $user = & $newCertInputUser "Pem" @{ CertificateFile = $pem }
+            $readback = Get-SafeguardUser -Insecure $user.Id
+            $user.PrimaryAuthenticationProvider.Identity -eq $expected -and
+                $readback.Name -eq $certInputUsers["Pem"] -and
+                $readback.PrimaryAuthenticationProvider.Id -eq -2 -and
+                $readback.PrimaryAuthenticationProvider.Identity -eq $expected
+        }
+
+        Test-SgPsAssert "New-SafeguardUser -CertificateFile derives the thumbprint from a DER file" {
+            $der = Join-Path $certDir "RootCA.cer"
+            $expected = & $expectedThumbprint $der
+            $user = & $newCertInputUser "Der" @{ CertificateFile = $der }
+            $readback = Get-SafeguardUser -Insecure $user.Id
+            $readback.PrimaryAuthenticationProvider.Id -eq -2 -and
+                $readback.PrimaryAuthenticationProvider.Identity -eq $expected
+        }
+
+        Test-SgPsAssert "New-SafeguardUser -CertificateObject uses the object's thumbprint and leaves it usable" {
+            $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $certDir "IntermediateCA.cer"))
+            try {
+                $expected = $cert.Thumbprint
+                $user = & $newCertInputUser "Object" @{ CertificateObject = $cert }
+                $readback = Get-SafeguardUser -Insecure $user.Id
+                $readback.PrimaryAuthenticationProvider.Id -eq -2 -and
+                    $readback.PrimaryAuthenticationProvider.Identity -eq $expected -and
+                    $cert.Handle -ne [IntPtr]::Zero -and $cert.Thumbprint -eq $expected
+            } finally { $cert.Dispose() }
+        }
+
+        Test-SgPsAssert "New-SafeguardUser accepts -Certificate as an alias for -CertificateObject" {
+            $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $certDir "CertAuthCA.pem"))
+            try {
+                $expected = $cert.Thumbprint
+                $user = & $newCertInputUser "Alias" @{ Certificate = $cert }
+                (Get-SafeguardUser -Insecure $user.Id).PrimaryAuthenticationProvider.Identity -eq $expected
+            } finally { $cert.Dispose() }
+        }
+
+        $rejectedName = $certInputUsers["Rejected"]
+        $pemPath = Join-Path $certDir "UserCert.pem"
+        $exclusiveCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pemPath)
+        try {
+            $parameterSetCases = @(
+                @{ Label = "-CertificateFile with -Thumbprint"; Args = @{ CertificateFile = $pemPath; Thumbprint = $exclusiveCert.Thumbprint } },
+                @{ Label = "-CertificateObject with -Thumbprint"; Args = @{ CertificateObject = $exclusiveCert; Thumbprint = $exclusiveCert.Thumbprint } },
+                @{ Label = "-CertificateFile with -CertificateObject"; Args = @{ CertificateFile = $pemPath; CertificateObject = $exclusiveCert } }
+            )
+            foreach ($case in $parameterSetCases) {
+                $caseArgs = $case.Args
+                Test-SgPsAssertThrows "New-SafeguardUser rejects $($case.Label)" {
+                    New-SafeguardUser -Insecure -Provider Certificate -NewUserName $rejectedName @caseArgs
+                } -ExpectedMessage "Parameter set cannot be resolved"
+            }
+        } finally { $exclusiveCert.Dispose() }
+
+        $chainFile = Join-Path ([System.IO.Path]::GetTempPath()) "$($Context.TestPrefix)_chain.pem"
+        (Get-Content -Raw $pemPath) + (Get-Content -Raw (Join-Path $certDir "RootCA.pem")) | Set-Content -Path $chainFile -NoNewline
+        try {
+            $invalidFileCases = @(
+                @{ Label = "a PFX file"; Path = (Join-Path $certDir "UserCert.pfx"); Message = "is not a PEM or DER encoded X.509 certificate" },
+                @{ Label = "a private key file"; Path = (Join-Path $certDir "UserCert.pvk"); Message = "is not a PEM or DER encoded X.509 certificate" },
+                @{ Label = "a non-certificate file"; Path = (Join-Path $certDir "README.md"); Message = "is not a PEM or DER encoded X.509 certificate" },
+                @{ Label = "a PEM file with multiple certificates"; Path = $chainFile; Message = "must contain only one certificate" },
+                @{ Label = "a missing file"; Path = (Join-Path $certDir "DoesNotExist.pem"); Message = "does not exist" }
+            )
+            foreach ($case in $invalidFileCases) {
+                $casePath = $case.Path
+                Test-SgPsAssertThrows "New-SafeguardUser -CertificateFile rejects $($case.Label)" {
+                    New-SafeguardUser -Insecure -Provider Certificate -NewUserName $rejectedName -CertificateFile $casePath
+                } -ExpectedMessage $case.Message
+            }
+        } finally {
+            Remove-Item -Path $chainFile -ErrorAction SilentlyContinue
+        }
+
+        Test-SgPsAssertThrows "New-SafeguardUser -CertificateObject rejects an empty certificate object" {
+            New-SafeguardUser -Insecure -Provider Certificate -NewUserName $rejectedName `
+                -CertificateObject ([System.Security.Cryptography.X509Certificates.X509Certificate2]::new())
+        } -ExpectedMessage "does not contain a certificate"
+
+        Test-SgPsAssertThrows "New-SafeguardUser rejects -CertificateFile with the Local provider" {
+            New-SafeguardUser -Insecure -Provider Local -NewUserName $rejectedName -CertificateFile $pemPath -NoPassword
+        } -ExpectedMessage "can only be used with the Certificate identity provider"
+
+        Test-SgPsAssertThrows "New-SafeguardUser rejects -CertificateObject with a provider ID other than Certificate" {
+            $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pemPath)
+            try {
+                New-SafeguardUser -Insecure -Provider -1 -NewUserName $rejectedName -CertificateObject $cert -NoPassword
+            } finally { $cert.Dispose() }
+        } -ExpectedMessage "can only be used with the Certificate identity provider"
+
+        Test-SgPsAssert "Rejected certificate inputs did not create a user" {
+            # The PEM user exists, which proves the absence check can detect a created user
+            (& $userAbsent $rejectedName) -and -not (& $userAbsent $certInputUsers["Pem"])
         }
 
         # --- Find-SafeguardUser ---

@@ -60,18 +60,16 @@
             try { Uninstall-SafeguardTrustedCertificate -Insecure $Ctx.SuiteData['IntThumbprint'] } catch {}
         }
 
-        # 2. Create certificate user (auth provider -2 = Certificate, Identity = thumbprint)
-        $cUser = Invoke-SafeguardMethod -Insecure Core POST "Users" -Body @{
-            PrimaryAuthenticationProvider = @{
-                Id = -2
-                Identity = $Context.SuiteData["UserThumbprint"]
-            }
-            Name = $certUser
-        }
+        # 2. Create certificate user from the public PEM certificate (no private key needed)
+        $cUser = New-SafeguardUser -Insecure -Provider Certificate -NewUserName $certUser `
+            -CertificateFile (Join-Path $certDir "UserCert.pem")
         $Context.SuiteData["CertUserId"] = $cUser.Id
         Register-SgPsTestCleanup -Description "Delete certificate user" -Action {
             param($Ctx)
             try { Remove-SafeguardUser -Insecure $Ctx.SuiteData['CertUserId'] } catch {}
+        }
+        if ((Get-SafeguardUser -Insecure $cUser.Id).PrimaryAuthenticationProvider.Identity -ne $Context.SuiteData["UserThumbprint"]) {
+            throw "Certificate user identity does not match the UserCert thumbprint"
         }
 
         # 3. Create asset and account
