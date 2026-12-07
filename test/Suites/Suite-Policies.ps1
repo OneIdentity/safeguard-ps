@@ -42,6 +42,7 @@
 
         $acctGroup = New-SafeguardAccountGroup -Insecure $testAccountGroup
         $Context.SuiteData["AccountGroupId"] = $acctGroup.Id
+        $Context.SuiteData["TestAccountGroup"] = $testAccountGroup
         $acctRef = "${testAsset}\${testAccount}"
         Add-SafeguardAccountGroupMember -Insecure $testAccountGroup -AccountList $acctRef
 
@@ -70,6 +71,35 @@
         Register-SgPsTestCleanup -Description "Delete policy user" -Action {
             param($Ctx)
             try { Remove-SafeguardUser -Insecure $Ctx.SuiteData['UserId'] } catch {}
+        }
+
+        # Scope replacement needs a second asset with a duplicate account name.
+        $scopeAssetName = "${prefix}_ScopeAsset"
+        $scopeAssetGroupName = "${prefix}_ScopeAssetGroup"
+        Remove-SgPsStaleTestObject -Collection "AssetGroups" -Name $scopeAssetGroupName
+        Remove-SgPsStaleTestObject -Collection "Assets" -Name $scopeAssetName
+
+        $scopeAsset = New-SafeguardAsset -Insecure -DisplayName $scopeAssetName -Platform 521 `
+            -NetworkAddress "$($prefix.ToLowerInvariant())-scope.example.invalid" `
+            -ServiceAccountCredentialType "None" -NoSshHostKeyDiscovery
+        $Context.SuiteData["ScopeAsset"] = $scopeAsset
+        Register-SgPsTestCleanup -Description "Delete scope test asset" -Action {
+            param($Ctx)
+            Remove-SafeguardAsset -Insecure $Ctx.SuiteData["ScopeAsset"].Id
+        }
+
+        $scopeAccount = New-SafeguardAssetAccount -Insecure -ParentAsset $scopeAsset.Id -NewAccountName $testAccount
+        $Context.SuiteData["ScopeAccountId"] = $scopeAccount.Id
+        Register-SgPsTestCleanup -Description "Delete scope test account" -Action {
+            param($Ctx)
+            Remove-SafeguardAssetAccount -Insecure -AccountToDelete $Ctx.SuiteData["ScopeAccountId"]
+        }
+
+        $scopeAssetGroup = New-SafeguardAssetGroup -Insecure $scopeAssetGroupName
+        $Context.SuiteData["ScopeAssetGroup"] = $scopeAssetGroup
+        Register-SgPsTestCleanup -Description "Delete scope test asset group" -Action {
+            param($Ctx)
+            Remove-SafeguardAssetGroup -Insecure $Ctx.SuiteData["ScopeAssetGroup"].Id
         }
 
         # --- Fixtures for copying access policies ---
@@ -215,6 +245,12 @@
         Test-SgPsAssert "Get-SafeguardAccessPolicy by ID" {
             $policy = Get-SafeguardAccessPolicy -Insecure -PolicyToGet $Context.SuiteData["PolicyId"]
             $policy.Name -eq $testPolicy
+        }
+
+        Test-SgPsAssert "Add-SafeguardAccessPolicy still persists its qualified account scope" {
+            $policy = Get-SafeguardAccessPolicy -Insecure -PolicyToGet $Context.SuiteData["PolicyId"]
+            $policy.ScopeItems.Count -eq 1 -and $policy.ScopeItems[0].Id -eq $Context.SuiteData["AccountId"] -and
+                $policy.ScopeItems[0].ScopeItemType -eq "Account"
         }
 
         # --- Get-SafeguardAccessPolicy by entitlement ---
@@ -527,6 +563,111 @@
                 $detail.EntitlementCreated -and $detail.EntitlementId -eq $role[0].Id -and
                 @($detail.Succeeded).Count -eq 1 -and @($detail.Failed).Count -eq 1 -and
                 $list.Count -eq 1 -and $list[0].Id -eq $detail.Succeeded[0].NewId
+        }
+
+        # Run after the copy tests so scope changes cannot affect their source fixture.
+        function Get-ScopeItemKeys($Items) {
+            ($Items | ForEach-Object { "$($_.ScopeItemType):$($_.Id)" } | Sort-Object) -join ","
+        }
+        function Get-NonScopePolicyConfiguration([int]$PolicyId) {
+            $config = Get-PolicyConfiguration $PolicyId | ConvertFrom-Json -AsHashtable
+            $config.Remove("ScopeItems")
+            $config.Remove("Sub_ScopeItems")
+            $config | ConvertTo-Json -Depth 100 -Compress
+        }
+
+        $scopeAsset = $Context.SuiteData["ScopeAsset"]
+        $scopeGroup = $Context.SuiteData["ScopeAssetGroup"]
+        $scopeAccountName = "$($scopeAsset.Name)\$($Context.SuiteData['TestAccount'])"
+        $scopeBefore = Get-NonScopePolicyConfiguration $richId
+        $scopeExpected = (@(
+            "Account:$($Context.SuiteData['AccountId'])"
+            "Account:$($Context.SuiteData['ScopeAccountId'])"
+            "Asset:$($Context.SuiteData['AssetId'])"
+            "AccountGroup:$($Context.SuiteData['AccountGroupId'])"
+            "AssetGroup:$($scopeGroup.Id)"
+        ) | Sort-Object) -join ","
+        $twinId = $Context.SuiteData["CopyRichBId"]
+        $twinBefore = Get-PolicyConfiguration $twinId
+
+        Test-SgPsAssert "Set-SafeguardAccessPolicyScopeItem resolves mixed IDs, names, and objects" {
+            $updated = Set-SafeguardAccessPolicyScopeItem -Insecure $names["Rich"] -EntitlementToEdit $names["SrcA"] `
+                -ScopeAccounts $Context.SuiteData["AccountId"], $scopeAccountName `
+                -ScopeAssets $Context.SuiteData["TestAsset"] -ScopeAccountGroups $Context.SuiteData["TestAccountGroup"] `
+                -ScopeAssetGroups $scopeGroup
+            $updated.Id -eq $richId -and (Get-ScopeItemKeys $updated.ScopeItems) -eq $scopeExpected
+        }
+        Test-SgPsAssert "Mixed scope persists only on the entitlement-qualified policy" {
+            $policy = Get-SafeguardAccessPolicy -Insecure $richId
+            (Get-ScopeItemKeys $policy.ScopeItems) -eq $scopeExpected -and (Get-PolicyConfiguration $twinId) -eq $twinBefore
+        }
+
+        Test-SgPsAssert "Set-SafeguardAccessPolicyScopeItem replaces the entire scope with one item" {
+            $updated = Set-SafeguardAccessPolicyScopeItem -Appliance $Context.Appliance -AccessToken $SafeguardSession["AccessToken"] `
+                -Insecure @{ Id = $richId } -ScopeAssets $scopeAsset.Id
+            (Get-ScopeItemKeys $updated.ScopeItems) -eq "Asset:$($scopeAsset.Id)"
+        }
+        Test-SgPsAssert "Scope replacement removes omitted categories and preserves other policy settings" {
+            $policy = Get-SafeguardAccessPolicy -Insecure $richId
+            (Get-ScopeItemKeys $policy.ScopeItems) -eq "Asset:$($scopeAsset.Id)" -and
+                (Get-NonScopePolicyConfiguration $richId) -eq $scopeBefore -and
+                (Get-PolicyIdentity $richId) -eq $Context.SuiteData["RichIdentityBefore"]
+        }
+
+        Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an ambiguous policy name" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure $names["Rich"] -ScopeAssets $scopeAsset.Id
+        } -ExpectedMessage "access policies matching '$($names['Rich'])'"
+        Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an ambiguous account name" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAccounts $Context.SuiteData["TestAccount"]
+        } -ExpectedMessage "Found 2 policy accounts matching"
+        Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an unknown policy" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure "$($Context.TestPrefix)_MissingPolicy" -Clear
+        } -ExpectedMessage "Unable to find access policy matching"
+        Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an unknown scope name" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAccountGroups "$($Context.TestPrefix)_MissingGroup"
+        } -ExpectedMessage "Unable to find account group matching"
+        Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem reports a server error for an unknown asset ID" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAssets ([int]::MaxValue)
+        } -ExpectedMessage "404: Not Found"
+        Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem reports a server error for an unknown account ID" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAccounts @{ Id = [int]::MaxValue }
+        } -ExpectedMessage "404: Not Found"
+        Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem requires at least one scope item or Clear" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure $richId
+        } -ExpectedMessage "Specify at least one scope item or use -Clear"
+        Test-SgPsAssertThrows "An empty scope array alone does not clear the policy" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAssets @()
+        } -ExpectedMessage "Specify at least one scope item or use -Clear"
+        Test-SgPsAssertThrows "Clear cannot be combined with populated scope inputs" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure $richId -Clear -ScopeAssets $scopeAsset.Id
+        } -ExpectedMessage "-Clear cannot be combined"
+        Test-SgPsAssertThrows "An empty group identifier does not select all groups" {
+            Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAccountGroups ""
+        } -ExpectedMessage "must contain only non-empty scope items"
+        Test-SgPsAssert "Rejected scope changes leave the existing scope intact" {
+            $policy = Get-SafeguardAccessPolicy -Insecure $richId
+            (Get-ScopeItemKeys $policy.ScopeItems) -eq "Asset:$($scopeAsset.Id)"
+        }
+
+        Test-SgPsAssert "Set-SafeguardAccessPolicyScopeItem clears scope explicitly" {
+            $updated = Set-SafeguardAccessPolicyScopeItem -Insecure $richId -Clear -ScopeAssets @()
+            $updated.Id -eq $richId -and $null -ne $updated.ScopeItems -and $updated.ScopeItems.Count -eq 0
+        }
+        Test-SgPsAssert "Explicit clearing persists and preserves other policy settings" {
+            $policy = Get-SafeguardAccessPolicy -Insecure $richId
+            $null -ne $policy.ScopeItems -and $policy.ScopeItems.Count -eq 0 -and
+                (Get-NonScopePolicyConfiguration $richId) -eq $scopeBefore -and
+                (Get-PolicyIdentity $richId) -eq $Context.SuiteData["RichIdentityBefore"]
+        }
+
+        Test-SgPsAssert "Edit-SafeguardAccessPolicy keeps its existing scope input and clearing behavior" {
+            $updated = Edit-SafeguardAccessPolicy -Insecure $twinId -ScopeAccounts $scopeAccountName
+            $readback = Get-SafeguardAccessPolicy -Insecure $twinId
+            $expected = "Account:$($Context.SuiteData['ScopeAccountId'])"
+            $cleared = Edit-SafeguardAccessPolicy -Insecure $twinId -ScopeAccounts @()
+            $clearReadback = Get-SafeguardAccessPolicy -Insecure $twinId
+            (Get-ScopeItemKeys $updated.ScopeItems) -eq $expected -and (Get-ScopeItemKeys $readback.ScopeItems) -eq $expected -and
+                $cleared.ScopeItems.Count -eq 0 -and $null -ne $clearReadback.ScopeItems -and $clearReadback.ScopeItems.Count -eq 0
         }
     }
 
