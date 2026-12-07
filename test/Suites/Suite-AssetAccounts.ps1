@@ -1,6 +1,6 @@
 @{
     Name        = "Asset Account Management"
-    Description = "Tests asset account CRUD, password management, enable/disable operations, and partition-scoped resolution"
+    Description = "Tests asset account CRUD, password management, enable/disable operations, partition-scoped resolution, and elevation groups"
     Tags        = @("accounts", "core")
 
     Setup = {
@@ -215,6 +215,7 @@
         $scopedAccountId = $Context.SuiteData["ScopedAccountId"]
         $scopedAccountName = $Context.SuiteData["ScopedAccountName"]
         $scopedAssetId = $Context.SuiteData["ScopedAssetId"]
+        $scopedAssetName = $Context.SuiteData["ScopedAssetName"]
         $partitionId = $Context.SuiteData["ScopedPartitionId"]
         $partitionName = $Context.SuiteData["ScopedPartitionName"]
 
@@ -258,6 +259,153 @@
                 Exit-SafeguardAssetPartition
             }
         } -ExpectedMessage "Unable to find account matching"
+
+        $initialGroups = @("Target Operators", "Target Auditors")
+        $unrelatedProperties = @("Id", "Name", "Description", "DomainName", "Asset",
+            "AssetPartitionId", "PasswordProfile", "Disabled", "HasPassword")
+        $accountBefore = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
+        $unrelatedBefore = $accountBefore | Select-Object -Property $unrelatedProperties |
+            ConvertTo-Json -Depth 100 -Compress
+
+        Test-SgPsAssert "Elevation-group getter emits no entries for an empty list" {
+            @(Get-SafeguardAccountElevationGroup -Insecure -AccountToGet $scopedAccountId).Count -eq 0
+        }
+
+        Edit-SafeguardAssetAccount -Insecure -AccountToEdit $scopedAccountId `
+            -PrivilegeGroupMembershipList $initialGroups | Out-Null
+
+        foreach ($case in @(
+            @{ Label = "asset/account IDs"; Arguments = @{ AssetToGet = $scopedAssetId; AccountToGet = $scopedAccountId } }
+            @{ Label = "account ID alone"; Arguments = @{ AccountToGet = $scopedAccountId } }
+            @{ Label = "asset/account names and partition ID"; Arguments = @{ AssetToGet = $scopedAssetName; AccountToGet = $scopedAccountName; AssetPartitionId = $partitionId } }
+            @{ Label = "account name and partition name"; Arguments = @{ AccountToGet = $scopedAccountName; AssetPartition = $partitionName } }
+            @{ Label = "asset/account objects"; Arguments = @{ AssetToGet = $accountBefore.Asset; AccountToGet = $accountBefore } }
+            @{ Label = "partition ID precedence"; Arguments = @{ AccountToGet = $scopedAccountId; AssetPartitionId = $partitionId; AssetPartition = "${partitionName}_Missing" } }
+        )) {
+            $arguments = $case.Arguments
+            Test-SgPsAssert "Elevation-group getter returns strings using $($case.Label)" {
+                $groups = @(Get-SafeguardAccountElevationGroup -Insecure @arguments)
+                $groups.Count -eq 2 -and $groups[0] -is [string] -and $groups[1] -is [string] -and
+                    ($groups -join "|") -ceq ($initialGroups -join "|")
+            }
+        }
+
+        Test-SgPsAssert "Elevation-group setter returns the updated account after replacement" {
+            $updated = Set-SafeguardAccountElevationGroup -Insecure $scopedAssetId $scopedAccountId `
+                -PrivilegeGroupMembershipList @("Target Reviewers")
+            $updated.Id -eq $scopedAccountId -and @($updated.PrivilegeGroupMembershipList).Count -eq 1 -and
+                $updated.PrivilegeGroupMembershipList[0] -ceq "Target Reviewers"
+        }
+        Test-SgPsAssert "Elevation-group replacement persists without merging" {
+            $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
+            @($readback.PrivilegeGroupMembershipList).Count -eq 1 -and
+                $readback.PrivilegeGroupMembershipList[0] -ceq "Target Reviewers"
+        }
+        Test-SgPsAssert "Elevation-group replacement preserves unrelated account properties" {
+            $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
+            ($readback | Select-Object -Property $unrelatedProperties |
+                ConvertTo-Json -Depth 100 -Compress) -ceq $unrelatedBefore
+        }
+
+        foreach ($case in @(
+            @{ Label = "account ID alone"; Arguments = @{ AccountToEdit = $scopedAccountId } }
+            @{ Label = "asset/account names and partition ID"; Arguments = @{ AssetToEdit = $scopedAssetName; AccountToEdit = $scopedAccountName; AssetPartitionId = $partitionId } }
+            @{ Label = "account name and partition name"; Arguments = @{ AccountToEdit = $scopedAccountName; AssetPartition = $partitionName } }
+            @{ Label = "asset/account objects"; Arguments = @{ AssetToEdit = $accountBefore.Asset; AccountToEdit = $accountBefore } }
+            @{ Label = "partition ID precedence"; Arguments = @{ AccountToEdit = $scopedAccountId; AssetPartitionId = $partitionId; AssetPartition = "${partitionName}_Missing" } }
+        )) {
+            $arguments = $case.Arguments
+            $replacementGroups = @("Target $($case.Label.Replace('/', ' '))")
+            Test-SgPsAssert "Elevation-group setter replaces the list using $($case.Label)" {
+                $updated = Set-SafeguardAccountElevationGroup -Insecure @arguments `
+                    -PrivilegeGroupMembershipList $replacementGroups
+                $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
+                $updated.Id -eq $scopedAccountId -and @($readback.PrivilegeGroupMembershipList).Count -eq 1 -and
+                    $readback.PrivilegeGroupMembershipList[0] -ceq $replacementGroups[0]
+            }
+        }
+
+        Test-SgPsAssert "Elevation-group wrappers honor the current partition" {
+            Enter-SafeguardAssetPartition -Insecure $partitionId
+            try {
+                $updated = Set-SafeguardAccountElevationGroup -Insecure -AccountToEdit $scopedAccountName `
+                    -PrivilegeGroupMembershipList $initialGroups
+                $groups = @(Get-SafeguardAccountElevationGroup -Insecure -AccountToGet $scopedAccountName)
+                $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
+                $updated.Id -eq $scopedAccountId -and $groups.Count -eq 2 -and
+                    ($groups -join "|") -ceq ($initialGroups -join "|") -and
+                    ($readback.PrivilegeGroupMembershipList -join "|") -ceq ($initialGroups -join "|")
+            } finally {
+                Exit-SafeguardAssetPartition
+            }
+        }
+
+        foreach ($command in @("Get-SafeguardAccountElevationGroup", "Set-SafeguardAccountElevationGroup")) {
+            $selector = if ($command -like "Get-*") { "AccountToGet" } else { "AccountToEdit" }
+            $arguments = @{ Insecure = $true; ErrorAction = "Stop" }
+            if ($command -like "Set-*") { $arguments.PrivilegeGroupMembershipList = @("Target Rejected") }
+
+            Test-SgPsAssertThrows "$command propagates account-name lookup failures" {
+                $arguments[$selector] = "${scopedAccountName}_Missing"
+                $null = & $command @arguments
+            } -ExpectedMessage "Unable to find account matching"
+            Test-SgPsAssertThrows "$command propagates account-ID API failures" {
+                $arguments[$selector] = [int]::MaxValue
+                $null = & $command @arguments
+            }
+            Test-SgPsAssertThrows "$command rejects an account in a different partition" {
+                $arguments[$selector] = $scopedAccountId
+                $null = & $command @arguments -AssetPartitionId -1
+            } -ExpectedMessage "Unable to find account matching"
+            Test-SgPsAssertThrows "$command propagates authentication failures" {
+                $arguments[$selector] = $scopedAccountId
+                $null = & $command @arguments -Appliance $Context.Appliance -AccessToken "invalid-test-token"
+            }
+        }
+        Test-SgPsAssertThrows "Elevation-group setter rejects a null list" {
+            $null = Set-SafeguardAccountElevationGroup -Insecure -AccountToEdit $scopedAccountId `
+                -PrivilegeGroupMembershipList $null
+        } -ExpectedMessage "PrivilegeGroupMembershipList"
+
+        # A non-interactive child rejects omitted mandatory parameters instead of prompting.
+        foreach ($case in @(
+            @{ Label = "getter account selector"; Invocation = "Get-SafeguardAccountElevationGroup"; Parameter = "AccountToGet" }
+            @{ Label = "setter account selector"; Invocation = "Set-SafeguardAccountElevationGroup -PrivilegeGroupMembershipList @()"; Parameter = "AccountToEdit" }
+            @{ Label = "setter list"; Invocation = "Set-SafeguardAccountElevationGroup -AccountToEdit 1"; Parameter = "PrivilegeGroupMembershipList" }
+        )) {
+            Test-SgPsAssert "Elevation-group wrappers reject an omitted $($case.Label)" {
+                $modulePath = Join-Path $Context.ModuleRoot "safeguard-ps.psd1"
+                $escapedPath = $modulePath.Replace("'", "''")
+                $script = "Import-Module '$escapedPath'; try { $($case.Invocation); exit 1 } catch { " +
+                    "if (`$_.FullyQualifiedErrorId -like 'MissingMandatoryParameter*' -and " +
+                    "`$_.Exception.Message -like '*$($case.Parameter)*') { exit 0 }; exit 2 }"
+                & pwsh -NoProfile -NonInteractive -Command $script
+                $LASTEXITCODE -eq 0
+            }
+        }
+        Test-SgPsAssert "Rejected elevation-group updates leave the list and unrelated properties unchanged" {
+            $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
+            @($readback.PrivilegeGroupMembershipList).Count -eq 2 -and
+                ($readback.PrivilegeGroupMembershipList -join "|") -ceq ($initialGroups -join "|") -and
+                ($readback | Select-Object -Property $unrelatedProperties |
+                    ConvertTo-Json -Depth 100 -Compress) -ceq $unrelatedBefore
+        }
+
+        Test-SgPsAssert "Elevation-group setter returns an empty list after explicit clearing" {
+            $updated = Set-SafeguardAccountElevationGroup -Insecure -AccountToEdit $scopedAccountId `
+                -PrivilegeGroupMembershipList @()
+            $updated.Id -eq $scopedAccountId -and @($updated.PrivilegeGroupMembershipList).Count -eq 0
+        }
+        Test-SgPsAssert "Elevation-group clearing persists and the getter emits no entries" {
+            $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
+            @($readback.PrivilegeGroupMembershipList).Count -eq 0 -and
+                @(Get-SafeguardAccountElevationGroup -Insecure -AccountToGet $scopedAccountId).Count -eq 0
+        }
+        Test-SgPsAssert "Elevation-group clearing preserves unrelated account properties" {
+            $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
+            ($readback | Select-Object -Property $unrelatedProperties |
+                ConvertTo-Json -Depth 100 -Compress) -ceq $unrelatedBefore
+        }
     }
 
     Cleanup = {
