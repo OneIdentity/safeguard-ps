@@ -453,13 +453,13 @@ function Complete-SafeguardSpsWelcomeWizard
         throw "Configuration is not uninitialized"
     }
 
-    # Validate files and convert to strings ready for JSON
-    $local:LicenseContents = ((Get-Content $LicenseFile -Raw) -replace "`r","") -replace "`n","\n"
-    $local:Ca = ((Get-Content $CaCertificateFile -Raw) -replace "`r","") -replace "`n","\n"
-    $local:WebServer = ((Get-Content $WebServerCertificateFile -Raw) -replace "`r","") -replace "`n","\n"
-    $local:WebServerKey = ((Get-Content $WebServerPrivateKeyFile -Raw) -replace "`r","") -replace "`n","\n"
-    $local:TimeStamping = ((Get-Content $TimeStampingCertificateFile -Raw) -replace "`r","") -replace "`n","\n"
-    $local:TimeStampingKey = ((Get-Content $TimeStampingPrivateKeyFile -Raw) -replace "`r","") -replace "`n","\n"
+    # Preserve LF normalization; JSON serialization handles escaping.
+    $local:LicenseContents = [string]((Get-Content $LicenseFile -Raw) -replace "`r","")
+    $local:Ca = [string]((Get-Content $CaCertificateFile -Raw) -replace "`r","")
+    $local:WebServer = [string]((Get-Content $WebServerCertificateFile -Raw) -replace "`r","")
+    $local:WebServerKey = [string]((Get-Content $WebServerPrivateKeyFile -Raw) -replace "`r","")
+    $local:TimeStamping = [string]((Get-Content $TimeStampingCertificateFile -Raw) -replace "`r","")
+    $local:TimeStampingKey = [string]((Get-Content $TimeStampingPrivateKeyFile -Raw) -replace "`r","")
 
     # Prompt for / convert passwords
     if (-not $RootPassword)
@@ -489,45 +489,44 @@ function Complete-SafeguardSpsWelcomeWizard
         throw "PrimaryDns `"$PrimaryDns` is not an IP address"
     }
 
-    $local:JsonBody = @"
-{
-    "accept_eula": true,
-    "license": "$local:LicenseContents",
-    "administration": {
-        "root_password": "$local:RootPasswordPlainText",
-        "admin_password": "$local:AdminPasswordPlainText"
-    },
-    "certificates": {
-        "ca": {
-            "certificate": "$local:Ca"
-        },
-        "webserver": {
-            "certificate": "$local:WebServer",
-            "private_key": "$local:WebServerKey"
-        },
-        "tsa": {
-            "certificate": "$local:TimeStamping",
-            "private_key": "$local:TimeStampingKey"
+    $local:Body = @{
+        accept_eula = $true
+        license = $local:LicenseContents
+        administration = @{
+            root_password = $local:RootPasswordPlainText
+            admin_password = $local:AdminPasswordPlainText
         }
-    },
-    "network": {
-        "hostname": "$HostName",
-        "domainname": "$DomainName",
-        "initial_address": "$IpAddressWithNetMask",
-        "gateway": "$Gateway",
-        "vlantag": null,
-        "primary_dns": "$PrimaryDns"
-    },
-    "email": {
-        "smtp_server": "$SmtpServer",
-        "admin_email": "$AdminEmail"
-    },
-    "datetime": {
-        "timezone": "$TimeZone",
-        "primary_ntp_server": "$PrimaryNtpServer"
+        certificates = @{
+            ca = @{
+                certificate = $local:Ca
+            }
+            webserver = @{
+                certificate = $local:WebServer
+                private_key = $local:WebServerKey
+            }
+            tsa = @{
+                certificate = $local:TimeStamping
+                private_key = $local:TimeStampingKey
+            }
+        }
+        network = @{
+            hostname = $HostName
+            domainname = $DomainName
+            initial_address = $IpAddressWithNetMask
+            gateway = $Gateway
+            vlantag = $null
+            primary_dns = $PrimaryDns
+        }
+        email = @{
+            smtp_server = $SmtpServer
+            admin_email = $AdminEmail
+        }
+        datetime = @{
+            timezone = $TimeZone
+            primary_ntp_server = $PrimaryNtpServer
+        }
     }
-}
-"@
+    $local:JsonBody = $local:Body | ConvertTo-Json -Depth 100
     Write-Host "Posting configuration data..."
     if ($PollOriginalIp)
     {

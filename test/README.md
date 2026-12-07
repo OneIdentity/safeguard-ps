@@ -41,6 +41,20 @@ lifecycle with structured reporting.
     -ReportPath results.json
 ```
 
+## SPS Welcome Wizard Serialization Tests
+
+The welcome wizard request-capture tests run without an appliance using Pester 5
+or later:
+
+```powershell
+Invoke-Pester -Path .\test\Unit\sps-welcome-wizard.Tests.ps1
+```
+
+They verify JSON escaping for file contents and passwords, LF normalization, and
+polling address selection. End-to-end welcome wizard validation requires a
+disposable, uninitialized SPS appliance; do not run setup against an appliance
+whose configuration must be retained.
+
 ## Directory Creation Tests
 
 The `Directories` suite creates temporary assets in its own partition and deletes
