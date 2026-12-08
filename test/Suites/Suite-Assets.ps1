@@ -16,6 +16,20 @@
 
         $Context.SuiteData["TestAsset"] = $testAsset
         $Context.SuiteData["TestAsset2"] = $testAsset2
+
+        $owner = New-SafeguardUser -Insecure -Provider -1 -NewUserName "${prefix}_AssetOwner" `
+            -Password (ConvertTo-SecureString ("Owner9!aA" + [guid]::NewGuid().ToString("N")) -AsPlainText -Force)
+        $Context.SuiteData["OwnerId"] = $owner.Id
+        Register-SgPsTestCleanup -Description "Delete asset ownership test user" -Action {
+            param($Ctx)
+            Remove-SafeguardUser -Insecure $Ctx.SuiteData["OwnerId"] | Out-Null
+        }
+        $group = New-SafeguardUserGroup -Insecure "${prefix}_AssetOwners"
+        $Context.SuiteData["OwnerGroupId"] = $group.Id
+        Register-SgPsTestCleanup -Description "Delete asset ownership test group" -Action {
+            param($Ctx)
+            Remove-SafeguardUserGroup -Insecure $Ctx.SuiteData["OwnerGroupId"] | Out-Null
+        }
     }
 
     Execute = {
@@ -44,6 +58,55 @@
 
             $null -ne $asset.Id -and $asset.Name -eq $testAsset
         }
+
+        Test-SgPsAssert "Asset owner getter emits no objects after explicit assignment clearing" {
+            $id = $Context.SuiteData["AssetId"]
+            Invoke-SafeguardMethod -Insecure Core PUT "Assets/$id/ManagedBy" -JsonBody "[]" | Out-Null
+            @(Get-SafeguardAssetOwner -Insecure $id).Count -eq 0 -and
+                (Invoke-SafeguardMethod -Insecure Core GET "Assets/$id/ManagedBy" -Parameters @{ count = $true }) -eq 0
+        }
+        Test-SgPsAssert "Asset ownership supports direct users and groups" {
+            $id = $Context.SuiteData["AssetId"]
+            Invoke-SafeguardMethod -Insecure Core PUT "Assets/$id/ManagedBy" -Body @(
+                @{ Id = $Context.SuiteData["OwnerId"]; PrincipalKind = "User" }
+                @{ Id = $Context.SuiteData["OwnerGroupId"]; PrincipalKind = "Group" }
+            ) | Out-Null
+            $readback = Invoke-SafeguardMethod -Insecure Core GET "Assets/$id" -Parameters @{ fields = "Id,ManagedBy" }
+            $keys = ($readback.ManagedBy | ForEach-Object { "$($_.PrincipalKind):$($_.Id)" } | Sort-Object) -join ","
+            $keys -eq "Group:$($Context.SuiteData['OwnerGroupId']),User:$($Context.SuiteData['OwnerId'])"
+        }
+        foreach ($selector in @($Context.SuiteData["AssetId"], $testAsset, @{ Id = $Context.SuiteData["AssetId"] })) {
+            Test-SgPsAssert "Asset owner getter preserves exact assignments with selector $selector" {
+                $id = $Context.SuiteData["AssetId"]
+                $before = Invoke-SafeguardMethod -Insecure Core GET "Assets/$id" -Parameters @{ fields = "Id,Name,ManagedBy" } -JsonOutput
+                $owners = @(Get-SafeguardAssetOwner -Insecure $selector -Fields Id,PrincipalKind)
+                $keys = ($owners | ForEach-Object { "$($_.PrincipalKind):$($_.Id)" } | Sort-Object) -join ","
+                $after = Invoke-SafeguardMethod -Insecure Core GET "Assets/$id" -Parameters @{ fields = "Id,Name,ManagedBy" } -JsonOutput
+                $owners.Count -eq 2 -and @($owners[0].PSObject.Properties.Name).Count -eq 2 -and
+                    $keys -eq "Group:$($Context.SuiteData['OwnerGroupId']),User:$($Context.SuiteData['OwnerId'])" -and $before -ceq $after
+            }
+        }
+        Test-SgPsAssert "Asset owner getter supports identity field exclusion" {
+            $owners = @(Get-SafeguardAssetOwner -Insecure $Context.SuiteData["AssetId"] -Fields "-Name")
+            $owners.Count -eq 2 -and $owners[0].Id -and $null -eq $owners[0].PSObject.Properties["Name"]
+        }
+        Test-SgPsAssertThrows "Asset owner getter rejects invalid identity fields" {
+            Get-SafeguardAssetOwner -Insecure $Context.SuiteData["AssetId"] -Fields NotAnIdentityField
+        } -ExpectedMessage "70002"
+        Test-SgPsAssert "Asset owner getter reflects persisted removal and leaves generic getter output unchanged" {
+            $id = $Context.SuiteData["AssetId"]
+            Invoke-SafeguardMethod -Insecure Core PUT "Assets/$id/ManagedBy" -JsonBody "[]" | Out-Null
+            $generic = Get-SafeguardAsset -Insecure $id -Fields Id,Name,ManagedBy | ConvertTo-Json -Depth 100 -Compress
+            $raw = Invoke-SafeguardMethod -Insecure Core GET "Assets/$id" -Parameters @{ fields = "Id,Name,ManagedBy" } |
+                ConvertTo-Json -Depth 100 -Compress
+            @(Get-SafeguardAssetOwner -Insecure $id).Count -eq 0 -and $generic -ceq $raw
+        }
+        Test-SgPsAssertThrows "Asset owner getter propagates a nonexistent ID" {
+            Get-SafeguardAssetOwner -Insecure ([int]::MaxValue)
+        } -ExpectedMessage "404"
+        Test-SgPsAssertThrows "Asset owner getter rejects an unknown name" {
+            Get-SafeguardAssetOwner -Insecure "$($Context.TestPrefix)_MissingAsset"
+        } -ExpectedMessage "Unable to find"
 
         # --- Get-SafeguardAsset by ID ---
         Test-SgPsAssert "Get-SafeguardAsset by ID" {

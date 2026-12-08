@@ -196,6 +196,7 @@ FunctionsToExport = @(
     'Get-SafeguardAsset','Find-SafeguardAsset','New-SafeguardAsset','Test-SafeguardAsset',
     'Remove-SafeguardAsset','Edit-SafeguardAsset', 'Sync-SafeguardDirectoryAsset',
     'Get-SafeguardAssetAccount','Find-SafeguardAssetAccount','New-SafeguardAssetAccount','Edit-SafeguardAssetAccount',
+    'Get-SafeguardAssetAccountOwner','Get-SafeguardAssetOwner',
     'Get-SafeguardAccountElevationGroup','Set-SafeguardAccountElevationGroup',
     'Enable-SafeguardAssetAccount','Disable-SafeguardAssetAccount',
     'Set-SafeguardAssetAccountPassword','Set-SafeguardAssetAccountSshKey','New-SafeguardAssetAccountRandomPassword',
@@ -276,6 +277,7 @@ FunctionsToExport = @(
     'Get-SafeguardPolicyAsset','Find-SafeguardPolicyAsset','Get-SafeguardPolicyAccount','Find-SafeguardPolicyAccount',
     'Get-SafeguardAccessPolicy','Get-SafeguardAccessPolicyScopeItem','Set-SafeguardAccessPolicyScopeItem',
     'Get-SafeguardAccessPolicyAccessRequestProperty','Set-SafeguardAccessPolicyAccessRequestProperty',
+    'Get-SafeguardAccessPolicyApprover','Get-SafeguardAccessPolicyRequester','Get-SafeguardAccessPolicyReviewer',
     'Get-SafeguardAccessPolicySessionProperty','Set-SafeguardAccessPolicySessionProperty',
     'Add-SafeguardAccessPolicy','Remove-SafeguardAccessPolicy','Edit-SafeguardAccessPolicy','Copy-SafeguardAccessPolicy',
     'Get-SafeguardUserLinkedAccount','Add-SafeguardUserLinkedAccount',
@@ -317,6 +319,7 @@ FunctionsToExport = @(
     # entitlements.psm1
     'New-SafeguardEntitlement','Get-SafeguardEntitlement','Remove-SafeguardEntitlement','Edit-SafeguardEntitlement',
     'Add-SafeguardEntitlementMember','Remove-SafeguardEntitlementMember',
+    'Get-SafeguardEntitlementMember',
     # reports.psm1
     'Get-SafeguardReportAccountWithoutPassword','Get-SafeguardReportDailyAccessRequest',
     'Get-SafeguardReportDailyPasswordCheckFail','Get-SafeguardReportDailyPasswordCheckSuccess',

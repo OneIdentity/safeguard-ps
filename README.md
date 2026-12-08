@@ -703,6 +703,7 @@ Remove-SafeguardAssetPartitionOwner "Unix Servers" -UserList "local\Dave" -Group
 ### Assets
 
 - `Get-SafeguardAsset`
+- `Get-SafeguardAssetOwner`
 - `Find-SafeguardAsset`
 - `New-SafeguardAsset`
 - `Edit-SafeguardAsset`
@@ -715,6 +716,7 @@ Remove-SafeguardAssetPartitionOwner "Unix Servers" -UserList "local\Dave" -Group
 ### Asset Accounts
 
 - `Get-SafeguardAssetAccount`
+- `Get-SafeguardAssetAccountOwner`
 - `Find-SafeguardAssetAccount`
 - `New-SafeguardAssetAccount`
 - `Edit-SafeguardAssetAccount`
@@ -914,12 +916,16 @@ Remove-SafeguardAssetPartitionOwner "Unix Servers" -UserList "local\Dave" -Group
 ### Entitlements & Access Policies
 
 - `Get-SafeguardEntitlement`
+- `Get-SafeguardEntitlementMember`
 - `New-SafeguardEntitlement`
 - `Edit-SafeguardEntitlement`
 - `Remove-SafeguardEntitlement`
 - `Add-SafeguardEntitlementMember`
 - `Remove-SafeguardEntitlementMember`
 - `Get-SafeguardAccessPolicy`
+- `Get-SafeguardAccessPolicyApprover`
+- `Get-SafeguardAccessPolicyRequester`
+- `Get-SafeguardAccessPolicyReviewer`
 - `Add-SafeguardAccessPolicy`
 - `Edit-SafeguardAccessPolicy`
 - `Copy-SafeguardAccessPolicy`
@@ -941,6 +947,49 @@ case-insensitive and reject ambiguity rather than choosing a result. User lookup
 prefers an exact login name over an exact display name, within the specified
 provider. Use IDs or objects for names containing literal backslashes; account-group
 membership pairs support `assetId\accountId`.
+
+#### Assigned principals and owners
+
+The membership, requester, reviewer, approver, and asset/account owner getters report
+assigned user/group principals without expanding groups or evaluating effective access.
+They follow collection pages to completion; empty collections emit no objects, while
+invalid/ambiguous selectors, scope mismatches, and API authorization failures are errors.
+Existing generic getters and their default output are unchanged.
+
+An access policy belongs to one entitlement (called a role in the API).
+`Get-SafeguardEntitlementMember` reads its assigned members directly.
+`Get-SafeguardAccessPolicyRequester` is a convenience traversal through the policy's
+`RoleId` to those same members, not a separate policy grant or a list of people
+currently eligible to request access. `RequesterProperties` holds request settings
+and is not returned as identities.
+
+`Get-SafeguardAccessPolicyApprover` returns one object per approval set:
+`RequiredApprovers` plus its `Approvers` array. Set boundaries and quorum values remain
+intact, including sets with no principals. Reviewers are returned as identity objects;
+review quorum and other settings remain in the policy's `ReviewerProperties`.
+
+`-Fields` selects principal properties, never the containing entitlement, policy,
+asset, or account properties. For approvers it selects properties inside each
+`Approvers` array while retaining `RequiredApprovers`. The API validates property
+names and supports its usual leading `-` exclusion syntax.
+
+Policy selectors accept IDs, objects with an `Id`, exact names, and
+`entitlement\policy` names. `-EntitlementToGet` optionally qualifies or checks the
+policy's containing entitlement, including for ID/object selectors.
+Owner getters accept the existing `-AssetPartition` / `-AssetPartitionId` options
+and session partition scoping. The account getter keeps asset at position 0 and
+account at position 1; use `-AccountToGet` when supplying an account without an asset.
+They read `Assets/{id}/ManagedBy` and `AssetAccounts/{id}/ManagedBy`, not
+`EffectiveManagedBy`, and do not infer inherited ownership.
+
+```powershell
+Get-SafeguardEntitlementMember "Operations" -Fields Id,Name,PrincipalKind
+Get-SafeguardAccessPolicyRequester "Operations\Root Password" -Fields Id,PrincipalKind
+Get-SafeguardAccessPolicyApprover "Root Password" -EntitlementToGet "Operations" -Fields Id,Name,PrincipalKind
+Get-SafeguardAccessPolicyReviewer -PolicyToGet $policy
+Get-SafeguardAssetOwner "web01" -AssetPartition "Servers" -Fields Id,PrincipalKind
+Get-SafeguardAssetAccountOwner -AccountToGet $account -AssetPartition "Servers"
+```
 
 ### Access Requests
 

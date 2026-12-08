@@ -177,6 +177,42 @@ function Resolve-SafeguardAccessPolicyId
         $AccessPolicy
     }
 }
+function Get-SafeguardAssignmentAccessPolicy
+{
+    [CmdletBinding()]
+    [OutputType([object])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [object]$EntitlementToGet,
+        [Parameter(Mandatory=$true)]
+        [object]$PolicyToGet
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
+    $local:Selector = $PolicyToGet
+    if ($PSBoundParameters.ContainsKey("EntitlementToGet"))
+    {
+        Import-Module -Name "$PSScriptRoot\entitlements.psm1" -Scope Local
+        $local:EntitlementId = Resolve-SafeguardEntitlementId @local:Connection $EntitlementToGet
+        if ($PolicyToGet -is [string] -and -not ($PolicyToGet -as [int]) -and $PolicyToGet -notmatch "\\")
+        {
+            $local:Selector = "$($local:EntitlementId)\$PolicyToGet"
+        }
+    }
+    $local:PolicyId = Resolve-SafeguardAccessPolicyCopySourceId @local:Connection $local:Selector
+    $local:Policy = Invoke-SafeguardMethod @local:Connection Core GET "AccessPolicies/$($local:PolicyId)" -Parameters @{ fields = "Id,RoleId" }
+    if ($PSBoundParameters.ContainsKey("EntitlementToGet") -and $local:Policy.RoleId -ne $local:EntitlementId)
+    {
+        throw "Access policy Id $($local:PolicyId) does not belong to entitlement Id $($local:EntitlementId)"
+    }
+    $local:Policy
+}
+
 function Set-SafeguardRdpApplicationHostReference
 {
     [CmdletBinding()]
@@ -653,6 +689,235 @@ function Get-SafeguardAccessPolicy
                 GET AccessPolicies -Parameters $local:Parameters
         }
     }
+}
+
+<#
+.SYNOPSIS
+Get the assigned approval sets of an access policy.
+
+.DESCRIPTION
+Returns all sets from AccessPolicies/{id}/ApproverSets. Each object retains
+RequiredApprovers and its Approvers array, including empty sets. Groups remain
+groups; set boundaries and quorum metadata are never flattened. No sets emits
+no objects. This reports assignments, not effective approval eligibility.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+Bearer token for the Safeguard Web API. Omit to use the current session.
+
+.PARAMETER Insecure
+Ignore verification of the appliance SSL certificate.
+
+.PARAMETER EntitlementToGet
+Optional entitlement ID, name, or object. Qualifies policy names and must match
+the containing entitlement even when the policy is supplied by ID or object.
+
+.PARAMETER PolicyToGet
+Policy ID, object with an Id, exact name, or entitlement\policy qualified name.
+Ambiguous names and mismatched entitlements are errors.
+
+.PARAMETER Fields
+Property names of the principals inside Approvers, not policy or approval-set
+properties. RequiredApprovers and Approvers remain present. Uses the API fields
+syntax, including a leading '-' to exclude principal properties.
+
+.INPUTS
+None.
+
+.OUTPUTS
+Approval-set objects containing RequiredApprovers and an Approvers array.
+
+.EXAMPLE
+Get-SafeguardAccessPolicyApprover "Operations\Root Password" -Fields Id,Name,PrincipalKind
+
+.EXAMPLE
+$sets = @(Get-SafeguardAccessPolicyApprover -PolicyToGet $policy -EntitlementToGet $entitlement)
+#>
+function Get-SafeguardAccessPolicyApprover
+{
+    [CmdletBinding(PositionalBinding=$false)]
+    [OutputType([object[]])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [ValidateNotNullOrEmpty()]
+        [object]$EntitlementToGet,
+        [Parameter(Mandatory=$true,Position=0)]
+        [ValidateNotNullOrEmpty()]
+        [object]$PolicyToGet,
+        [string[]]$Fields
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection
+    $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
+    $local:Scope = @{}
+    if ($PSBoundParameters.ContainsKey("EntitlementToGet")) { $local:Scope["EntitlementToGet"] = $EntitlementToGet }
+    $local:Policy = Get-SafeguardAssignmentAccessPolicy @local:Connection @local:Scope -PolicyToGet $PolicyToGet
+    $local:Parameters = @{}
+    if ($Fields)
+    {
+        $local:FieldList = $Fields -join ","
+        $local:Exclude = $local:FieldList.StartsWith("-")
+        if ($local:Exclude) { $local:FieldList = $local:FieldList.Substring(1) }
+        $local:NestedFields = (($local:FieldList -split "," | ForEach-Object { "Approvers.$_" }) -join ",")
+        if ($local:Exclude) { $local:Parameters["fields"] = "-$($local:NestedFields)" }
+        else { $local:Parameters["fields"] = "RequiredApprovers,$($local:NestedFields)" }
+    }
+    Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "AccessPolicies/$($local:Policy.Id)/ApproverSets" -Parameters $local:Parameters
+}
+
+<#
+.SYNOPSIS
+Get the reviewer principals assigned to an access policy.
+
+.DESCRIPTION
+Returns all identities from AccessPolicies/{id}/Reviewers. Groups remain groups.
+These are assigned reviewers, not effective reviewers of a particular request.
+Review quorum and other review settings remain in the policy's ReviewerProperties;
+they are not identities. Empty assignments emit no objects. Lookup, ambiguity,
+scope mismatch, and API authorization failures are not suppressed.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+Bearer token for the Safeguard Web API. Omit to use the current session.
+
+.PARAMETER Insecure
+Ignore verification of the appliance SSL certificate.
+
+.PARAMETER EntitlementToGet
+Optional entitlement ID, name, or object. Qualifies names and must match the policy.
+
+.PARAMETER PolicyToGet
+Policy ID, object with an Id, exact name, or entitlement\policy qualified name.
+
+.PARAMETER Fields
+Reviewer identity properties to return, not policy or ReviewerProperties settings.
+Uses the API fields syntax, including a leading '-' to exclude properties.
+
+.INPUTS
+None.
+
+.OUTPUTS
+Assigned Safeguard user and group identity objects.
+
+.EXAMPLE
+Get-SafeguardAccessPolicyReviewer "Root Password" -EntitlementToGet "Operations" -Fields Id,PrincipalKind
+
+.EXAMPLE
+$reviewers = @(Get-SafeguardAccessPolicyReviewer -PolicyToGet $policy)
+#>
+function Get-SafeguardAccessPolicyReviewer
+{
+    [CmdletBinding(PositionalBinding=$false)]
+    [OutputType([object[]])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [ValidateNotNullOrEmpty()]
+        [object]$EntitlementToGet,
+        [Parameter(Mandatory=$true,Position=0)]
+        [ValidateNotNullOrEmpty()]
+        [object]$PolicyToGet,
+        [string[]]$Fields
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,New-SafeguardListQueryParameter
+    $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
+    $local:Scope = @{}
+    if ($PSBoundParameters.ContainsKey("EntitlementToGet")) { $local:Scope["EntitlementToGet"] = $EntitlementToGet }
+    $local:Policy = Get-SafeguardAssignmentAccessPolicy @local:Connection @local:Scope -PolicyToGet $PolicyToGet
+    $local:Parameters = New-SafeguardListQueryParameter $PSBoundParameters
+    $local:Parameters["orderby"] = "Id"
+    Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "AccessPolicies/$($local:Policy.Id)/Reviewers" -Parameters $local:Parameters
+}
+
+<#
+.SYNOPSIS
+Get an access policy's requester assignments through its containing entitlement.
+
+.DESCRIPTION
+Convenience traversal from a policy's RoleId to Roles/{id}/Members, equivalent to
+Get-SafeguardEntitlementMember on that entitlement. A policy belongs to one
+entitlement; users and groups are assigned to the entitlement, not directly to
+the policy. Returns all assigned principals without expanding groups or evaluating
+runtime eligibility. RequesterProperties contains request settings, not people,
+and is never returned here. Empty membership emits no objects. Lookup, ambiguity,
+scope mismatch, and API authorization failures are not suppressed.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+Bearer token for the Safeguard Web API. Omit to use the current session.
+
+.PARAMETER Insecure
+Ignore verification of the appliance SSL certificate.
+
+.PARAMETER EntitlementToGet
+Optional entitlement ID, name, or object. Qualifies names and must match the policy.
+
+.PARAMETER PolicyToGet
+Policy ID, object with an Id, exact name, or entitlement\policy qualified name.
+
+.PARAMETER Fields
+Entitlement member identity properties to return, not policy or request settings.
+Uses the API fields syntax, including a leading '-' to exclude properties.
+
+.INPUTS
+None.
+
+.OUTPUTS
+Assigned Safeguard user and group identity objects from the containing entitlement.
+
+.EXAMPLE
+Get-SafeguardAccessPolicyRequester "Operations\Root Password" -Fields Id,Name,PrincipalKind
+
+.EXAMPLE
+Get-SafeguardAccessPolicyRequester -PolicyToGet $policy -EntitlementToGet $entitlement
+
+.LINK
+Get-SafeguardEntitlementMember
+#>
+function Get-SafeguardAccessPolicyRequester
+{
+    [CmdletBinding(PositionalBinding=$false)]
+    [OutputType([object[]])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [ValidateNotNullOrEmpty()]
+        [object]$EntitlementToGet,
+        [Parameter(Mandatory=$true,Position=0)]
+        [ValidateNotNullOrEmpty()]
+        [object]$PolicyToGet,
+        [string[]]$Fields
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
+    $local:Scope = @{}
+    if ($PSBoundParameters.ContainsKey("EntitlementToGet")) { $local:Scope["EntitlementToGet"] = $EntitlementToGet }
+    $local:Policy = Get-SafeguardAssignmentAccessPolicy @local:Connection @local:Scope -PolicyToGet $PolicyToGet
+    if (-not $local:Policy.RoleId)
+    {
+        throw "Access policy Id $($local:Policy.Id) did not return a containing entitlement RoleId"
+    }
+    Get-SafeguardEntitlementMember @local:Connection -EntitlementToGet $local:Policy.RoleId -Fields $Fields
 }
 
 <#

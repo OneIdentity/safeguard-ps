@@ -1,5 +1,35 @@
 <# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
 # Helper
+function Select-SafeguardOwnerField
+{
+    [CmdletBinding()]
+    [OutputType([object])]
+    Param(
+        [Parameter(Mandatory=$true,ValueFromPipeline=$true)]
+        [object]$Owner,
+        [string[]]$Fields
+    )
+
+    begin
+    {
+        if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+        if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+        $local:FieldList = $Fields -join ","
+        $local:Exclude = $local:FieldList.StartsWith("-")
+        if ($local:Exclude) { $local:FieldList = $local:FieldList.Substring(1) }
+        $local:Names = @($local:FieldList -split "," | ForEach-Object { $_.Trim() })
+    }
+
+    process
+    {
+        # Some appliances validate ManagedBy fields but return unprojected identities.
+        if (-not $Fields) { $Owner }
+        elseif ($local:Exclude) { $Owner | Select-Object -Property * -ExcludeProperty $local:Names }
+        else { $Owner | Select-Object -Property $local:Names }
+    }
+}
+
 function Resolve-SafeguardAsset
 {
     [CmdletBinding()]
@@ -661,6 +691,78 @@ function Get-SafeguardAsset
     {
         Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" -Parameters $local:Parameters
     }
+}
+
+<#
+.SYNOPSIS
+Get the owner principals assigned to an asset.
+
+.DESCRIPTION
+Returns all identities from Assets/{id}/ManagedBy. This reports the API ownership
+assignment, not EffectiveManagedBy or an inferred ownership inheritance rule.
+Groups remain group principals. Empty ownership emits no objects; lookup and API
+authorization errors are not suppressed.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+Bearer token for the Safeguard Web API. Omit to use the current session.
+
+.PARAMETER Insecure
+Ignore verification of the appliance SSL certificate.
+
+.PARAMETER AssetPartition
+Partition ID, name, or object. Omit to use current session partition scoping.
+
+.PARAMETER AssetPartitionId
+Partition ID. Overrides AssetPartition, as on Get-SafeguardAsset.
+
+.PARAMETER AssetToGet
+Asset ID, name, network address, or object with an Id.
+
+.PARAMETER Fields
+Owner identity properties to return, not asset properties. Uses the API fields
+syntax, including a leading '-' to exclude properties.
+
+.INPUTS
+None.
+
+.OUTPUTS
+Assigned Safeguard user and group identity objects.
+
+.EXAMPLE
+Get-SafeguardAssetOwner "web01" -AssetPartition "Servers" -Fields Id,Name,PrincipalKind
+
+.EXAMPLE
+$owners = @(Get-SafeguardAssetOwner -AssetToGet $asset)
+#>
+function Get-SafeguardAssetOwner
+{
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [object]$AssetPartition,
+        [int]$AssetPartitionId = $null,
+        [Parameter(Mandatory=$true,Position=0)]
+        [ValidateNotNullOrEmpty()]
+        [object]$AssetToGet,
+        [string[]]$Fields
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,New-SafeguardListQueryParameter
+    $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
+    $local:AssetId = Resolve-SafeguardAssetId @local:Connection -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -Asset $AssetToGet
+    $local:Parameters = New-SafeguardListQueryParameter $PSBoundParameters
+    $local:Parameters["orderby"] = "Id"
+    Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "Assets/$($local:AssetId)/ManagedBy" -Parameters $local:Parameters |
+        Select-SafeguardOwnerField -Fields $Fields
 }
 
 <#
@@ -1757,6 +1859,101 @@ function Get-SafeguardAssetAccount
         }
         Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" -Parameters $local:Parameters
     }
+}
+
+<#
+.SYNOPSIS
+Get the owner principals assigned to an asset account.
+
+.DESCRIPTION
+Returns all identities from AssetAccounts/{id}/ManagedBy. This reports the API
+ownership assignment, not EffectiveManagedBy or an inferred ownership inheritance
+rule. Groups remain group principals. Empty ownership emits no objects; lookup,
+scope mismatch, ambiguity, and API authorization errors are not suppressed.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+Bearer token for the Safeguard Web API. Omit to use the current session.
+
+.PARAMETER Insecure
+Ignore verification of the appliance SSL certificate.
+
+.PARAMETER AssetPartition
+Partition ID, name, or object. Omit to use current session partition scoping.
+
+.PARAMETER AssetPartitionId
+Partition ID. Overrides AssetPartition, as on Get-SafeguardAssetAccount.
+
+.PARAMETER AssetToGet
+Optional asset ID, name, network address, or object with an Id.
+
+.PARAMETER AccountToGet
+Required account ID, name, or object with an Id. A supplied asset or partition
+restricts the lookup, including when an account ID or object is supplied.
+Use -AccountToGet explicitly when omitting the asset selector.
+
+.PARAMETER Fields
+Owner identity properties to return, not account properties. Uses the API fields
+syntax, including a leading '-' to exclude properties.
+
+.INPUTS
+None.
+
+.OUTPUTS
+Assigned Safeguard user and group identity objects.
+
+.EXAMPLE
+Get-SafeguardAssetAccountOwner "web01" "root" -Fields Id,Name,PrincipalKind
+
+.EXAMPLE
+Get-SafeguardAssetAccountOwner -AccountToGet $account -AssetPartition "Servers"
+#>
+function Get-SafeguardAssetAccountOwner
+{
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [object]$AssetPartition,
+        [int]$AssetPartitionId = $null,
+        [Parameter(Mandatory=$false,Position=0)]
+        [ValidateNotNullOrEmpty()]
+        [object]$AssetToGet,
+        [Parameter(Mandatory=$true,Position=1)]
+        [ValidateNotNullOrEmpty()]
+        [object]$AccountToGet,
+        [string[]]$Fields
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,New-SafeguardListQueryParameter
+    $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
+    $local:Scope = @{ AssetPartition = $AssetPartition; AssetPartitionId = $AssetPartitionId }
+    $local:AssetId = 0
+    if ($PSBoundParameters.ContainsKey("AssetToGet"))
+    {
+        $local:AssetId = Resolve-SafeguardAssetId @local:Connection @local:Scope -Asset $AssetToGet
+    }
+    $local:AccountId = Resolve-SafeguardAssetAccountId @local:Connection @local:Scope -AssetId $local:AssetId -Account $AccountToGet
+    if ($local:AssetId)
+    {
+        # The existing account resolver does not check the asset for unpartitioned ID lookups.
+        $local:Account = Invoke-SafeguardMethod @local:Connection Core GET "AssetAccounts/$($local:AccountId)" -Parameters @{ fields = "Asset" }
+        if ($local:Account.Asset.Id -ne $local:AssetId)
+        {
+            throw "Account Id $($local:AccountId) does not belong to asset Id $($local:AssetId)"
+        }
+    }
+    $local:Parameters = New-SafeguardListQueryParameter $PSBoundParameters
+    $local:Parameters["orderby"] = "Id"
+    Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "AssetAccounts/$($local:AccountId)/ManagedBy" -Parameters $local:Parameters |
+        Select-SafeguardOwnerField -Fields $Fields
 }
 
 <#
