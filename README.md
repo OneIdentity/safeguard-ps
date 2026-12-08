@@ -982,6 +982,20 @@ account at position 1; use `-AccountToGet` when supplying an account without an 
 They read `Assets/{id}/ManagedBy` and `AssetAccounts/{id}/ManagedBy`, not
 `EffectiveManagedBy`, and do not infer inherited ownership.
 
+The entitlement member, requester, approver, and reviewer getters accept
+`-ResolveGroups` to report the distinct users behind those assignments. Each assigned
+user group is read once per invocation through `UserGroups/{id}/Members` (Safeguard
+already flattens nested groups), and each user is emitted once, ordered by `Id`, with a
+`Grants` array recording every source: `Role` (`EntitlementMember`, `Requester`,
+`Approver`, or `Reviewer`), `Source` (`Direct` or `Group`), `GroupId`, `GroupName`,
+`PolicyId`, `EntitlementId`, and `SetIndex`. Approvers stay grouped by approval set
+(`SetIndex`, `RequiredApprovers`, `Approvers`); a user counts once toward a set's
+quorum regardless of how many grants it has. This is assignment reporting, not an
+evaluation of current access eligibility or approval decisions. `-Fields` selects
+user properties; identity fields needed for deduplication are read internally and
+omitted from output unless requested. An unreadable group or unresolvable member is
+an error rather than a partial result.
+
 ```powershell
 Get-SafeguardEntitlementMember "Operations" -Fields Id,Name,PrincipalKind
 Get-SafeguardAccessPolicyRequester "Operations\Root Password" -Fields Id,PrincipalKind
@@ -989,6 +1003,8 @@ Get-SafeguardAccessPolicyApprover "Root Password" -EntitlementToGet "Operations"
 Get-SafeguardAccessPolicyReviewer -PolicyToGet $policy
 Get-SafeguardAssetOwner "web01" -AssetPartition "Servers" -Fields Id,PrincipalKind
 Get-SafeguardAssetAccountOwner -AccountToGet $account -AssetPartition "Servers"
+Get-SafeguardEntitlementMember "Operations" -ResolveGroups -Fields Id,Name
+Get-SafeguardAccessPolicyApprover "Operations\Root Password" -ResolveGroups -Fields Id,Name
 ```
 
 ### Access Requests
