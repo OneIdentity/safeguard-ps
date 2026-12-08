@@ -224,6 +224,7 @@
             "Invalid authentication provider ID is rejected",
             "New-SafeguardUserGroup with invalid provider is rejected",
             "Rejected provider edits leave settings unchanged",
+            "Entitlement member expansion reports synchronized directory group users",
             "Existing directory users are unchanged"
         )
         $dirSetting = $env:SGPS_USERGROUP_DIRECTORY
@@ -401,6 +402,31 @@
             $sync = & $getSync
             $expected = if ($fedId) { $fedId } else { $dirId }
             $sync.PrimaryAuthenticationProviderId -eq $expected
+        }
+
+        Test-SgPsAssert "Entitlement member expansion reports synchronized directory group users" {
+            $groupId = $Context.SuiteData["DirGroupId"]
+            $roleName = "$($Context.TestPrefix)_DirExpandRole"
+            Remove-SgPsStaleTestObject -Collection "Roles" -Name $roleName
+            $role = New-SafeguardEntitlement -Insecure $roleName -MemberGroups $groupId
+            $Context.SuiteData["DirExpandRoleId"] = $role.Id
+            Register-SgPsTestCleanup -Description "Delete directory expansion entitlement" -Action {
+                param($Ctx)
+                try { Remove-SafeguardEntitlement -Insecure $Ctx.SuiteData["DirExpandRoleId"] } catch {}
+            }
+            # Directory group membership is populated by an asynchronous synchronization.
+            $expected = @()
+            for ($i = 0; $i -lt 24 -and $expected.Count -eq 0; $i++) {
+                if ($i -gt 0) { Start-Sleep -Seconds 5 }
+                $expected = @(Invoke-SafeguardMethod -Insecure Core GET "UserGroups/$groupId/Members" -Parameters @{ fields = "Id"; limit = 1000 } |
+                    ForEach-Object { $_ } | Where-Object Id | ForEach-Object { [int]$_.Id } | Sort-Object)
+            }
+            $users = @(Get-SafeguardEntitlementMember -Insecure $role.Id             -ResolveGroups)
+            $expected.Count -gt 0 -and ((@($users.Id) -join ",") -eq ($expected -join ",")) -and
+                @($users | Where-Object {
+                                $_.PrincipalKind -ne "User" -or @($_.Grants).Count -ne 1 -or
+                    $_.Grants[0].Source -ne "Group" -or $_.Grants[0].GroupId -ne $groupId -or $_.Grants[0].EntitlementId -ne $role.Id
+                }).Count -eq 0
         }
 
         Test-SgPsAssert "Existing directory users are unchanged" {

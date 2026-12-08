@@ -701,6 +701,18 @@ RequiredApprovers and its Approvers array, including empty sets. Groups remain
 groups; set boundaries and quorum metadata are never flattened. No sets emits
 no objects. This reports assignments, not effective approval eligibility.
 
+With ResolveGroups, one object is still returned per approval set, with SetIndex
+(0-based position in API order), RequiredApprovers, and Approvers containing the
+distinct users of that set, ordered by Id. Assigned groups are expanded one level
+through UserGroups/{id}/Members. Each user appears once per set (and may appear
+in several sets) with a Grants array recording every direct or group source.
+Grant records have the properties Role ('Approver'), Source ('Direct' or
+'Group'), GroupId, GroupName, PolicyId, EntitlementId (null), and SetIndex.
+Grants are provenance only: a user counts once toward RequiredApprovers no
+matter how many grants they have. A set whose groups have no members returns
+an empty Approvers array. An unreadable group, unresolved user identity, or
+unexpected principal shape is a terminating error rather than a partial result.
+
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
 
@@ -721,7 +733,14 @@ Ambiguous names and mismatched entitlements are errors.
 .PARAMETER Fields
 Property names of the principals inside Approvers, not policy or approval-set
 properties. RequiredApprovers and Approvers remain present. Uses the API fields
-syntax, including a leading '-' to exclude principal properties.
+syntax, including a leading '-' to exclude principal properties. With
+ResolveGroups, these select user identity properties; Id and PrincipalKind are
+still retrieved internally but only returned when selected, and SetIndex,
+RequiredApprovers, Approvers, and Grants are always returned.
+
+.PARAMETER ResolveGroups
+Expand assigned user groups within each approval set and return distinct users
+with grant provenance.
 
 .INPUTS
 None.
@@ -731,6 +750,9 @@ Approval-set objects containing RequiredApprovers and an Approvers array.
 
 .EXAMPLE
 Get-SafeguardAccessPolicyApprover "Operations\Root Password" -Fields Id,Name,PrincipalKind
+
+.EXAMPLE
+Get-SafeguardAccessPolicyApprover "Operations\Root Password" -ResolveGroups | ForEach-Object { "Set $($_.SetIndex) needs $($_.RequiredApprovers) of: $($_.Approvers.Name -join ', ')" }
 
 .EXAMPLE
 $sets = @(Get-SafeguardAccessPolicyApprover -PolicyToGet $policy -EntitlementToGet $entitlement)
@@ -748,17 +770,39 @@ function Get-SafeguardAccessPolicyApprover
         [Parameter(Mandatory=$true,Position=0)]
         [ValidateNotNullOrEmpty()]
         [object]$PolicyToGet,
-        [string[]]$Fields
+        [string[]]$Fields,
+        [switch]$ResolveGroups
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,Resolve-SafeguardAssignedPrincipalUser
     $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
     $local:Scope = @{}
     if ($PSBoundParameters.ContainsKey("EntitlementToGet")) { $local:Scope["EntitlementToGet"] = $EntitlementToGet }
     $local:Policy = Get-SafeguardAssignmentAccessPolicy @local:Connection @local:Scope -PolicyToGet $PolicyToGet
+    if ($ResolveGroups)
+    {
+        $local:Sets = @(Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "AccessPolicies/$($local:Policy.Id)/ApproverSets")
+        # One cache spans all sets so a group reused across sets is read once per invocation.
+        $local:Cache = @{}
+        for ($local:Index = 0; $local:Index -lt $local:Sets.Count; $local:Index++)
+        {
+            $local:Set = $local:Sets[$local:Index]
+            $local:SetPrincipals = @()
+            if ($null -ne $local:Set.Approvers) { $local:SetPrincipals = @($local:Set.Approvers) }
+            $local:Approvers = [object[]]@(Resolve-SafeguardAssignedPrincipalUser @local:Connection -Principals $local:SetPrincipals `
+                -Fields $Fields -Cache $local:Cache `
+                -GrantContext @{ Role = "Approver"; PolicyId = $local:Policy.Id; SetIndex = $local:Index })
+            [pscustomobject]@{
+                SetIndex = $local:Index
+                RequiredApprovers = $local:Set.RequiredApprovers
+                Approvers = $local:Approvers
+            }
+        }
+        return
+    }
     $local:Parameters = @{}
     if ($Fields)
     {
@@ -783,6 +827,14 @@ Review quorum and other review settings remain in the policy's ReviewerPropertie
 they are not identities. Empty assignments emit no objects. Lookup, ambiguity,
 scope mismatch, and API authorization failures are not suppressed.
 
+With ResolveGroups, assigned groups are expanded one level through
+UserGroups/{id}/Members and one identity object is returned per distinct user,
+ordered by Id, with a Grants array recording every direct or group source.
+Grant records have the properties Role ('Reviewer'), Source ('Direct' or
+'Group'), GroupId, GroupName, PolicyId, EntitlementId (null), and SetIndex
+(null). An unreadable group, unresolved user identity, or unexpected principal
+shape is a terminating error rather than a partial result.
+
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
 
@@ -800,16 +852,25 @@ Policy ID, object with an Id, exact name, or entitlement\policy qualified name.
 
 .PARAMETER Fields
 Reviewer identity properties to return, not policy or ReviewerProperties settings.
-Uses the API fields syntax, including a leading '-' to exclude properties.
+Uses the API fields syntax, including a leading '-' to exclude properties. With
+ResolveGroups, Id and PrincipalKind are still retrieved internally but only
+returned when selected, and Grants is always returned.
+
+.PARAMETER ResolveGroups
+Expand assigned user groups and return distinct users with grant provenance.
 
 .INPUTS
 None.
 
 .OUTPUTS
-Assigned Safeguard user and group identity objects.
+Assigned Safeguard user and group identity objects, or with ResolveGroups, user
+identity objects with a Grants property.
 
 .EXAMPLE
 Get-SafeguardAccessPolicyReviewer "Root Password" -EntitlementToGet "Operations" -Fields Id,PrincipalKind
+
+.EXAMPLE
+Get-SafeguardAccessPolicyReviewer "Operations\Root Password" -ResolveGroups -Fields Id,Name
 
 .EXAMPLE
 $reviewers = @(Get-SafeguardAccessPolicyReviewer -PolicyToGet $policy)
@@ -827,17 +888,26 @@ function Get-SafeguardAccessPolicyReviewer
         [Parameter(Mandatory=$true,Position=0)]
         [ValidateNotNullOrEmpty()]
         [object]$PolicyToGet,
-        [string[]]$Fields
+        [string[]]$Fields,
+        [switch]$ResolveGroups
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,New-SafeguardListQueryParameter
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,New-SafeguardListQueryParameter,Resolve-SafeguardAssignedPrincipalUser
     $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
     $local:Scope = @{}
     if ($PSBoundParameters.ContainsKey("EntitlementToGet")) { $local:Scope["EntitlementToGet"] = $EntitlementToGet }
     $local:Policy = Get-SafeguardAssignmentAccessPolicy @local:Connection @local:Scope -PolicyToGet $PolicyToGet
+    if ($ResolveGroups)
+    {
+        $local:Principals = @(Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "AccessPolicies/$($local:Policy.Id)/Reviewers" `
+            -Parameters @{ fields = "Id,PrincipalKind,Name"; orderby = "Id" })
+        Resolve-SafeguardAssignedPrincipalUser @local:Connection -Principals $local:Principals -Fields $Fields -Cache @{} `
+            -GrantContext @{ Role = "Reviewer"; PolicyId = $local:Policy.Id }
+        return
+    }
     $local:Parameters = New-SafeguardListQueryParameter $PSBoundParameters
     $local:Parameters["orderby"] = "Id"
     Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "AccessPolicies/$($local:Policy.Id)/Reviewers" -Parameters $local:Parameters
@@ -852,9 +922,19 @@ Convenience traversal from a policy's RoleId to Roles/{id}/Members, equivalent t
 Get-SafeguardEntitlementMember on that entitlement. A policy belongs to one
 entitlement; users and groups are assigned to the entitlement, not directly to
 the policy. Returns all assigned principals without expanding groups or evaluating
-runtime eligibility. RequesterProperties contains request settings, not people,
-and is never returned here. Empty membership emits no objects. Lookup, ambiguity,
-scope mismatch, and API authorization failures are not suppressed.
+runtime eligibility unless ResolveGroups is specified. RequesterProperties contains
+request settings, not people, and is never returned here. Empty membership emits
+no objects. Lookup, ambiguity, scope mismatch, and API authorization failures are
+not suppressed.
+
+With ResolveGroups, assigned groups are expanded one level through
+UserGroups/{id}/Members and one identity object is returned per distinct user,
+ordered by Id, with a Grants array recording every direct or group source.
+Grant records have the properties Role ('Requester'), Source ('Direct' or
+'Group'), GroupId, GroupName, PolicyId, EntitlementId (the policy's RoleId), and
+SetIndex (null). This reports assignments, not whether a user can currently
+request access. An unreadable group, unresolved user identity, or unexpected
+principal shape is a terminating error rather than a partial result.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -873,16 +953,25 @@ Policy ID, object with an Id, exact name, or entitlement\policy qualified name.
 
 .PARAMETER Fields
 Entitlement member identity properties to return, not policy or request settings.
-Uses the API fields syntax, including a leading '-' to exclude properties.
+Uses the API fields syntax, including a leading '-' to exclude properties. With
+ResolveGroups, Id and PrincipalKind are still retrieved internally but only
+returned when selected, and Grants is always returned.
+
+.PARAMETER ResolveGroups
+Expand assigned user groups and return distinct users with grant provenance.
 
 .INPUTS
 None.
 
 .OUTPUTS
-Assigned Safeguard user and group identity objects from the containing entitlement.
+Assigned Safeguard user and group identity objects from the containing entitlement,
+or with ResolveGroups, user identity objects with a Grants property.
 
 .EXAMPLE
 Get-SafeguardAccessPolicyRequester "Operations\Root Password" -Fields Id,Name,PrincipalKind
+
+.EXAMPLE
+Get-SafeguardAccessPolicyRequester "Operations\Root Password" -ResolveGroups
 
 .EXAMPLE
 Get-SafeguardAccessPolicyRequester -PolicyToGet $policy -EntitlementToGet $entitlement
@@ -903,7 +992,8 @@ function Get-SafeguardAccessPolicyRequester
         [Parameter(Mandatory=$true,Position=0)]
         [ValidateNotNullOrEmpty()]
         [object]$PolicyToGet,
-        [string[]]$Fields
+        [string[]]$Fields,
+        [switch]$ResolveGroups
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -916,6 +1006,15 @@ function Get-SafeguardAccessPolicyRequester
     if (-not $local:Policy.RoleId)
     {
         throw "Access policy Id $($local:Policy.Id) did not return a containing entitlement RoleId"
+    }
+    if ($ResolveGroups)
+    {
+        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,Resolve-SafeguardAssignedPrincipalUser
+        $local:Principals = @(Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "Roles/$($local:Policy.RoleId)/Members" `
+            -Parameters @{ fields = "Id,PrincipalKind,Name"; orderby = "Id" })
+        Resolve-SafeguardAssignedPrincipalUser @local:Connection -Principals $local:Principals -Fields $Fields -Cache @{} `
+            -GrantContext @{ Role = "Requester"; PolicyId = $local:Policy.Id; EntitlementId = $local:Policy.RoleId }
+        return
     }
     Get-SafeguardEntitlementMember @local:Connection -EntitlementToGet $local:Policy.RoleId -Fields $Fields
 }

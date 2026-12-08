@@ -206,6 +206,23 @@
         Test-SgPsAssertThrows "Entitlement member getter rejects invalid identity fields" {
             Get-SafeguardEntitlementMember -Insecure $Context.SuiteData["EntitlementId"] -Fields NotAnIdentityField
         } -ExpectedMessage "70002"
+        Test-SgPsAssert "Entitlement member expansion merges direct and group grants for one user" {
+            $id = $Context.SuiteData["EntitlementId"]; $userId = $Context.SuiteData["UserId"]; $groupId = $Context.SuiteData["GroupId"]
+            $groupEmpty = @(Invoke-SafeguardMethod -Insecure Core GET "UserGroups/$groupId/Members" -Parameters @{ fields = "Id" } | ForEach-Object { $_ } | Where-Object Id).Count -eq 0
+            Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$groupId/Members/Add" -Body @(@{ Id = $userId }) | Out-Null
+            try {
+                $users = @(Get-SafeguardEntitlementMember -Insecure $id -ResolveGroups)
+            } finally {
+                Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$groupId/Members/Remove" -Body @(@{ Id = $userId }) | Out-Null
+            }
+            $grants = @($users[0].Grants)
+            $groupEmpty -and $users.Count -eq 1 -and $users[0].Id -eq $userId -and $grants.Count -eq 2 -and
+                $grants[0].Source -eq "Direct" -and $null -eq $grants[0].GroupId -and
+                $grants[1].Source -eq "Group" -and $grants[1].GroupId -eq $groupId -and
+                @($grants | Where-Object { $_.Role -ne "EntitlementMember" -or $_.EntitlementId -ne $id }).Count -eq 0 -and
+                (@(Get-SafeguardEntitlementMember -Insecure $id -ResolveGroups -Fields Id).Id -join ",") -eq "$userId" -and
+                @(Get-SafeguardEntitlementMember -Insecure $id -ResolveGroups)[0].Grants.Count -eq 1
+        }
 
         # --- Remove-SafeguardEntitlementMember (user) ---
         Test-SgPsAssert "Remove-SafeguardEntitlementMember removes a user" {

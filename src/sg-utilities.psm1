@@ -99,6 +99,138 @@ function Get-SafeguardAssignmentCollection
     } while ($null -ne $local:Items -and $local:Items.Count -gt 0)
 }
 
+function Get-SafeguardPrincipalFieldProjection
+{
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    Param(
+        [string[]]$Fields,
+        [string[]]$Required = @(),
+        [string]$Prefix = ""
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    # Required properties are always fetched; Strip lists those the caller did not ask to see.
+    $local:Result = @{ ApiFields = $null; Strip = @() }
+    if (-not $Fields) { return $local:Result }
+    $local:FieldList = ($Fields -join ",").Trim()
+    $local:Exclude = $local:FieldList.StartsWith("-")
+    $local:Names = @($local:FieldList -split "," | ForEach-Object { $_.Trim().TrimStart("-") } | Where-Object { $_ })
+    if ($local:Exclude)
+    {
+        $local:Result.Strip = @($Required | Where-Object { $local:Names -contains $_ })
+        $local:Kept = @($local:Names | Where-Object { $Required -notcontains $_ })
+        if ($local:Kept.Count -gt 0)
+        {
+            $local:Result.ApiFields = "-" + (($local:Kept | ForEach-Object { "$Prefix$_" }) -join ",")
+        }
+    }
+    else
+    {
+        $local:Result.Strip = @($Required | Where-Object { $local:Names -notcontains $_ })
+        $local:All = @($local:Names) + @($local:Result.Strip)
+        $local:Result.ApiFields = (($local:All | ForEach-Object { "$Prefix$_" }) -join ",")
+    }
+    $local:Result
+}
+
+function Resolve-SafeguardAssignedPrincipalUser
+{
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
+        [object[]]$Principals,
+        [Parameter(Mandatory=$true)]
+        [hashtable]$GrantContext,
+        [string[]]$Fields,
+        [Parameter(Mandatory=$true)]
+        [hashtable]$Cache
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
+    $local:Role = $GrantContext["Role"]
+    # The cache is owned by one top-level invocation so later calls observe membership changes.
+    if (-not $Cache.ContainsKey("Groups")) { $Cache["Groups"] = @{} }
+    if (-not $Cache.ContainsKey("Identities")) { $Cache["Identities"] = @{} }
+
+    $local:Grants = @{}
+    $local:GrantKeys = @{}
+    foreach ($local:Principal in $Principals)
+    {
+        $local:Id = $local:Principal.Id -as [int]
+        $local:Kind = "$($local:Principal.PrincipalKind)"
+        $local:Sources = @()
+        if ($local:Kind -eq "User")
+        {
+            $local:Sources = @(@{ UserId = $local:Id; Source = "Direct"; GroupId = $null; GroupName = $null })
+        }
+        elseif ($local:Kind -eq "Group")
+        {
+            if (-not $Cache["Groups"].ContainsKey($local:Id))
+            {
+                $Cache["Groups"][$local:Id] = @(Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "UserGroups/$($local:Id)/Members" `
+                    -Parameters @{ fields = "Id"; orderby = "Id" } | ForEach-Object { $_.Id -as [int] })
+            }
+            $local:Sources = @($Cache["Groups"][$local:Id] | ForEach-Object {
+                @{ UserId = $_; Source = "Group"; GroupId = $local:Id; GroupName = $local:Principal.Name }
+            })
+        }
+        else
+        {
+            throw "Unable to expand assigned $($local:Role) principal Id $($local:Id) with unexpected PrincipalKind '$($local:Kind)'"
+        }
+        foreach ($local:Source in $local:Sources)
+        {
+            $local:Key = "$($local:Source.UserId)|$($local:Source.Source)|$($local:Source.GroupId)"
+            if ($local:GrantKeys.ContainsKey($local:Key)) { continue }
+            $local:GrantKeys[$local:Key] = $true
+            if (-not $local:Grants.ContainsKey($local:Source.UserId)) { $local:Grants[$local:Source.UserId] = @() }
+            $local:Grants[$local:Source.UserId] += [pscustomobject]@{
+                Role = $local:Role
+                Source = $local:Source.Source
+                GroupId = $local:Source.GroupId
+                GroupName = $local:Source.GroupName
+                PolicyId = $GrantContext["PolicyId"]
+                EntitlementId = $GrantContext["EntitlementId"]
+                SetIndex = $GrantContext["SetIndex"]
+            }
+        }
+    }
+
+    $local:Projection = Get-SafeguardPrincipalFieldProjection -Fields $Fields -Required "Id","PrincipalKind"
+    $local:Missing = @($local:Grants.Keys | Where-Object { -not $Cache["Identities"].ContainsKey($_) } | Sort-Object)
+    for ($local:Offset = 0; $local:Offset -lt $local:Missing.Count; $local:Offset += 100)
+    {
+        $local:Chunk = @($local:Missing[$local:Offset..([Math]::Min($local:Offset + 99, $local:Missing.Count - 1))])
+        $local:Parameters = @{ filter = "Id in [$($local:Chunk -join ',')]"; orderby = "Id" }
+        if ($local:Projection.ApiFields) { $local:Parameters["fields"] = $local:Projection.ApiFields }
+        foreach ($local:Identity in (Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "Identities" -Parameters $local:Parameters))
+        {
+            $local:IdentityId = $local:Identity.Id -as [int]
+            $Cache["Identities"][$local:IdentityId] = $local:Identity
+        }
+    }
+
+    foreach ($local:UserId in ($local:Grants.Keys | Sort-Object))
+    {
+        $local:User = $Cache["Identities"][$local:UserId].PSObject.Copy()
+        foreach ($local:Name in $local:Projection.Strip) { $local:User.PSObject.Properties.Remove($local:Name) }
+        $local:UserGrants = [object[]]@($local:Grants[$local:UserId] | Sort-Object @{ Expression = { if ($_.Source -eq "Direct") { 0 } else { 1 } } }, GroupId)
+        Add-Member -InputObject $local:User -MemberType NoteProperty -Name "Grants" -Value $local:UserGrants
+        $local:User
+    }
+}
+
 function Out-SafeguardExceptionIfPossible
 {
     [CmdletBinding()]

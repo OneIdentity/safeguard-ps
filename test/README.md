@@ -66,6 +66,15 @@ distinct approval sets/quorums and real authorization failures for all six gette
 Entitlements creates 101 groups to exercise membership paging beyond one page.
 AssetPartitions provides adjacent partition-owner and resolver coverage.
 
+The Policies suite also covers `-ResolveGroups` with isolated users, overlapping
+groups, an emptied group, users sharing a display name, groups reused across approval
+sets, and a 101-member group for paging. Expected users and grants come from the
+fixture definitions, confirmed by raw API readback, and include membership changes
+between invocations, field projection, and error paths. Entitlements verifies that a
+user assigned directly and through a group is reported once with both grants. When the
+directory group variables below are set, UserGroups verifies that expansion of a
+synchronized directory group matches its raw member readback.
+
 Run against a disposable lab using a unique `-TestPrefix` and export a report:
 
 ```powershell

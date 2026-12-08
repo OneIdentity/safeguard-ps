@@ -133,8 +133,20 @@ Get the user and group principals assigned to an entitlement.
 
 .DESCRIPTION
 Returns all assigned identities from Roles/{id}/Members, following collection pages.
-Groups are returned as groups, not expanded into users. An empty membership emits
-no objects. Lookup, ambiguity, and API authorization errors are not suppressed.
+Groups are returned as groups, not expanded into users, unless ResolveGroups is
+specified. An empty membership emits no objects. Lookup, ambiguity, and API
+authorization errors are not suppressed.
+
+With ResolveGroups, each assigned user group is expanded one level through
+UserGroups/{id}/Members (Safeguard already flattens nested groups) and one identity
+object is returned per distinct user, ordered by Id. Each user has a Grants array
+recording every distinct source: Source 'Direct' for a direct assignment, or
+'Group' with GroupId and GroupName for each contributing group. Grant records
+have the properties Role ('EntitlementMember'), Source, GroupId, GroupName,
+PolicyId, EntitlementId, and SetIndex; properties that do not apply are null.
+This reports assignments only; it does not evaluate current access eligibility.
+An unreadable group, unresolved user identity, or unexpected principal shape is
+a terminating error rather than a partial result.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -150,16 +162,25 @@ Entitlement ID, name, or object with an Id.
 
 .PARAMETER Fields
 Identity property names to return, not entitlement properties. Uses the API fields
-syntax, including a leading '-' to exclude properties.
+syntax, including a leading '-' to exclude properties. With ResolveGroups, Id and
+PrincipalKind are still retrieved internally for resolution but are only returned
+when selected, and Grants is always returned.
+
+.PARAMETER ResolveGroups
+Expand assigned user groups and return distinct users with grant provenance.
 
 .INPUTS
 None.
 
 .OUTPUTS
-Assigned Safeguard user and group identity objects.
+Assigned Safeguard user and group identity objects, or with ResolveGroups, user
+identity objects with a Grants property.
 
 .EXAMPLE
 Get-SafeguardEntitlementMember "Operations" -Fields Id,Name,PrincipalKind
+
+.EXAMPLE
+Get-SafeguardEntitlementMember "Operations" -ResolveGroups -Fields Id,Name | Select-Object Id,Name,@{n='Via';e={$_.Grants.GroupName}}
 
 .EXAMPLE
 $members = @(Get-SafeguardEntitlementMember -EntitlementToGet $entitlement)
@@ -178,15 +199,24 @@ function Get-SafeguardEntitlementMember
         [Parameter(Mandatory=$true,Position=0)]
         [ValidateNotNullOrEmpty()]
         [object]$EntitlementToGet,
-        [string[]]$Fields
+        [string[]]$Fields,
+        [switch]$ResolveGroups
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,New-SafeguardListQueryParameter
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,New-SafeguardListQueryParameter,Resolve-SafeguardAssignedPrincipalUser
     $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
     $local:EntitlementId = Resolve-SafeguardEntitlementId @local:Connection $EntitlementToGet
+    if ($ResolveGroups)
+    {
+        $local:Principals = @(Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "Roles/$($local:EntitlementId)/Members" `
+            -Parameters @{ fields = "Id,PrincipalKind,Name"; orderby = "Id" })
+        Resolve-SafeguardAssignedPrincipalUser @local:Connection -Principals $local:Principals -Fields $Fields -Cache @{} `
+            -GrantContext @{ Role = "EntitlementMember"; EntitlementId = $local:EntitlementId }
+        return
+    }
     $local:Parameters = New-SafeguardListQueryParameter $PSBoundParameters
     $local:Parameters["orderby"] = "Id"
     Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "Roles/$($local:EntitlementId)/Members" -Parameters $local:Parameters
