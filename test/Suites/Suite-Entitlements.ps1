@@ -121,7 +121,7 @@
             $null -ne $entl.Id -and $null -ne $entl.Name
         }
 
-        # --- Edit-SafeguardEntitlement (attributes) ---
+        # --- Get-SafeguardEntitlementMember ---
         Test-SgPsAssert "Entitlement member getter emits no objects for empty membership" {
             @(Get-SafeguardEntitlementMember -Insecure $Context.SuiteData["EntitlementId"]).Count -eq 0
         }
@@ -179,7 +179,7 @@
             $null -ne $hasUser -and $null -ne $hasGroup
         }
 
-        # --- Remove-SafeguardEntitlementMember (user) ---
+        # --- Get-SafeguardEntitlementMember ---
         foreach ($selector in @($Context.SuiteData["EntitlementId"], $testEntitlement, @{ Id = $Context.SuiteData["EntitlementId"] })) {
             Test-SgPsAssert "Entitlement member getter preserves exact user/group assignments using $selector" {
                 $id = $Context.SuiteData["EntitlementId"]
@@ -223,7 +223,7 @@
             $null -eq $hasGroup
         }
 
-        # --- New-SafeguardEntitlement (second, for remove test) ---
+        # --- Get-SafeguardEntitlementMember after removals ---
         Test-SgPsAssert "Entitlement member getter observes persisted member removals" {
             $id = $Context.SuiteData["EntitlementId"]
             $count = Invoke-SafeguardMethod -Insecure Core GET "Roles/$id/Members" -Parameters @{ count = $true }

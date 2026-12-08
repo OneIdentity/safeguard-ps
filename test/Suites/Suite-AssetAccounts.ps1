@@ -82,6 +82,38 @@
         }
         $account.Disabled = $true
         Edit-SafeguardAssetAccount -Insecure -AccountObject $account | Out-Null
+
+        # Asset names are unique appliance-wide, so shared resolution uses the network address fallback
+        $sharedPartition = New-SafeguardAssetPartition -Insecure -Name "${prefix}_SharedAddressPartition"
+        $Context.SuiteData["SharedPartitionId"] = $sharedPartition.Id
+        $Context.SuiteData["SharedPartitionName"] = $sharedPartition.Name
+        Register-SgPsTestCleanup -Description "Delete shared-address test partition" -Action {
+            param($Ctx)
+            Remove-SafeguardAssetPartition -Insecure $Ctx.SuiteData["SharedPartitionId"] | Out-Null
+        }
+        $sharedAddress = "$($prefix.ToLowerInvariant())-shared.test"
+        $Context.SuiteData["SharedAddress"] = $sharedAddress
+        $Context.SuiteData["SharedAddressAssets"] = [System.Collections.Generic.List[object]]::new()
+        Register-SgPsTestCleanup -Description "Delete shared-address ownership test assets" -Action {
+            param($Ctx)
+            foreach ($item in $Ctx.SuiteData["SharedAddressAssets"]) { Remove-SafeguardAsset -Insecure $item.Id | Out-Null }
+        }
+        foreach ($target in @(@{ Suffix = "Default"; PartitionId = -1 }, @{ Suffix = "Scoped"; PartitionId = $sharedPartition.Id })) {
+            $Context.SuiteData["SharedAddressAssets"].Add((New-SafeguardAsset -Insecure -DisplayName "${prefix}_SharedAddress$($target.Suffix)" `
+                -AssetPartitionId $target.PartitionId -Platform 521 -NetworkAddress $sharedAddress `
+                -ServiceAccountCredentialType "None" -NoSshHostKeyDiscovery))
+        }
+
+        $Context.SuiteData["OwnerPagingGroups"] = [System.Collections.Generic.List[object]]::new()
+        Register-SgPsTestCleanup -Description "Delete ownership paging groups" -Action {
+            param($Ctx)
+            foreach ($item in $Ctx.SuiteData["OwnerPagingGroups"]) {
+                Remove-SafeguardUserGroup -Insecure $item.Id | Out-Null
+            }
+        }
+        for ($i = 0; $i -lt 101; $i++) {
+            $Context.SuiteData["OwnerPagingGroups"].Add((New-SafeguardUserGroup -Insecure "${prefix}_OwnerPage$i"))
+        }
     }
 
     Execute = {
@@ -330,6 +362,55 @@
                     ($assetOwners | ConvertTo-Json -Depth 100 -Compress) -ceq ($accountOwners | ConvertTo-Json -Depth 100 -Compress) -and
                     ($assetOwners | ConvertTo-Json -Depth 100 -Compress) -ceq ($explicitOwners | ConvertTo-Json -Depth 100 -Compress)
             } finally { Exit-SafeguardAssetPartition }
+        }
+        Test-SgPsAssertThrows "Asset owner getter rejects a network address shared across partitions without scoping" {
+            Get-SafeguardAssetOwner -Insecure $Context.SuiteData["SharedAddress"]
+        } -ExpectedMessage "Found 2 assets"
+        Test-SgPsAssert "Asset owner getter resolves a shared network address within each named partition" {
+            $defaultAsset = $Context.SuiteData["SharedAddressAssets"][0]
+            $scopedSharedAsset = $Context.SuiteData["SharedAddressAssets"][1]
+            Invoke-SafeguardMethod -Insecure Core PUT "Assets/$($defaultAsset.Id)/ManagedBy" -Body @(
+                @{ Id = $Context.SuiteData["OwnerId"]; PrincipalKind = "User" }
+            ) | Out-Null
+            Invoke-SafeguardMethod -Insecure Core PUT "Assets/$($scopedSharedAsset.Id)/ManagedBy" -Body @(
+                @{ Id = $Context.SuiteData["OwnerGroupId"]; PrincipalKind = "Group" }
+            ) | Out-Null
+            $defaultOwners = @(Get-SafeguardAssetOwner -Insecure $Context.SuiteData["SharedAddress"] -AssetPartitionId -1 -Fields Id,PrincipalKind)
+            $scopedOwners = @(Get-SafeguardAssetOwner -Insecure $Context.SuiteData["SharedAddress"] -AssetPartition $Context.SuiteData["SharedPartitionName"] -Fields Id,PrincipalKind)
+            $rawDefault = @(Invoke-SafeguardMethod -Insecure Core GET "Assets/$($defaultAsset.Id)/ManagedBy")
+            $rawScoped = @(Invoke-SafeguardMethod -Insecure Core GET "Assets/$($scopedSharedAsset.Id)/ManagedBy")
+            $defaultOwners.Count -eq 1 -and "$($defaultOwners[0].PrincipalKind):$($defaultOwners[0].Id)" -eq "User:$($Context.SuiteData['OwnerId'])" -and
+                $scopedOwners.Count -eq 1 -and "$($scopedOwners[0].PrincipalKind):$($scopedOwners[0].Id)" -eq "Group:$($Context.SuiteData['OwnerGroupId'])" -and
+                $rawDefault.Count -eq 1 -and $rawDefault[0].Id -eq $defaultOwners[0].Id -and
+                $rawScoped.Count -eq 1 -and $rawScoped[0].Id -eq $scopedOwners[0].Id
+        }
+        Test-SgPsAssert "Owner getters accept explicit connection details" {
+            $connection = @{ Appliance = $Context.Appliance; AccessToken = $SafeguardSession.AccessToken; Insecure = $true }
+            $assetOwners = @(Get-SafeguardAssetOwner @connection $scopedAssetId -Fields Id,PrincipalKind)
+            $accountOwners = @(Get-SafeguardAssetAccountOwner @connection -AccountToGet $scopedAccountName -AssetPartitionId $partitionId -Fields Id,PrincipalKind)
+            $expected = "Group:$($Context.SuiteData['OwnerGroupId']),User:$($Context.SuiteData['OwnerId'])"
+            (($assetOwners | ForEach-Object { "$($_.PrincipalKind):$($_.Id)" } | Sort-Object) -join ",") -eq $expected -and
+                (($accountOwners | ForEach-Object { "$($_.PrincipalKind):$($_.Id)" } | Sort-Object) -join ",") -eq $expected
+        }
+        Test-SgPsAssert "Owner getters read every assigned owner across pages exactly once" {
+            $pagingAccountId = $Context.SuiteData["DuplicateOwnerAccountId"]
+            $body = @($Context.SuiteData["OwnerPagingGroups"] | ForEach-Object { @{ Id = $_.Id; PrincipalKind = "Group" } })
+            $expected = ($Context.SuiteData["OwnerPagingGroups"].Id | Sort-Object) -join ","
+            Invoke-SafeguardMethod -Insecure Core PUT "Assets/$assetId/ManagedBy" -Body $body | Out-Null
+            Invoke-SafeguardMethod -Insecure Core PUT "AssetAccounts/$pagingAccountId/ManagedBy" -Body $body | Out-Null
+            try {
+                $assetCount = Invoke-SafeguardMethod -Insecure Core GET "Assets/$assetId/ManagedBy" -Parameters @{ count = $true }
+                $accountCount = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$pagingAccountId/ManagedBy" -Parameters @{ count = $true }
+                $assetOwners = @(Get-SafeguardAssetOwner -Insecure $assetId -Fields Id,PrincipalKind)
+                $accountOwners = @(Get-SafeguardAssetAccountOwner -Insecure -AccountToGet $pagingAccountId -Fields Id,PrincipalKind)
+                $assetCount -eq 101 -and $accountCount -eq 101 -and
+                    $assetOwners.Count -eq 101 -and (($assetOwners.Id | Sort-Object) -join ",") -eq $expected -and
+                    $accountOwners.Count -eq 101 -and (($accountOwners.Id | Sort-Object) -join ",") -eq $expected -and
+                    @($assetOwners + $accountOwners | Where-Object PrincipalKind -ne "Group").Count -eq 0
+            } finally {
+                Invoke-SafeguardMethod -Insecure Core PUT "Assets/$assetId/ManagedBy" -JsonBody "[]" | Out-Null
+                Invoke-SafeguardMethod -Insecure Core PUT "AssetAccounts/$pagingAccountId/ManagedBy" -JsonBody "[]" | Out-Null
+            }
         }
         Test-SgPsAssertThrows "Account owner getter rejects mismatched asset and account IDs without partition scoping" {
             Get-SafeguardAssetAccountOwner -Insecure $assetId $scopedAccountId

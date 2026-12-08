@@ -277,6 +277,34 @@
             AccessRequestProperties = @{ AccessRequestType = "Password" }; ApproverProperties = @{ RequireApproval = $false }
         }
         $Context.SuiteData["AssignmentPolicies"].Add($emptyPolicy)
+
+        $Context.SuiteData["PrincipalPagingGroups"] = [System.Collections.Generic.List[object]]::new()
+        Register-SgPsTestCleanup -Description "Delete policy principal paging groups" -Action {
+            param($Ctx)
+            foreach ($item in $Ctx.SuiteData["PrincipalPagingGroups"]) { Remove-SafeguardUserGroup -Insecure $item.Id | Out-Null }
+        }
+        for ($i = 0; $i -lt 101; $i++) {
+            $pagingGroup = New-SafeguardUserGroup -Insecure "${prefix}_PrincipalPage$i"
+            $Context.SuiteData["PrincipalPagingGroups"].Add($pagingGroup)
+            # Empty groups do not count as available reviewers or approvers
+            Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($pagingGroup.Id)/Members/Add" -Body @(@{ Id = $user.Id }) | Out-Null
+        }
+        $pagingPrincipals = @($Context.SuiteData["PrincipalPagingGroups"] | ForEach-Object { @{ Id = $_.Id; PrincipalKind = "Group" } })
+        $pagingPolicy = Invoke-SafeguardMethod -Insecure Core POST AccessPolicies -Body @{
+            Name = "${prefix}_PagingPolicy"; RoleId = $assignmentRole.Id
+            AccessRequestProperties = @{ AccessRequestType = "Password" }
+            ApproverProperties = @{ RequireApproval = $true }
+            ApproverSets = @($pagingPrincipals | ForEach-Object { @{ RequiredApprovers = 1; Approvers = @($_) } })
+            ReviewerProperties = @{ RequiredReviewers = 1 }
+            Reviewers = $pagingPrincipals
+        }
+        $Context.SuiteData["PagingPolicyId"] = $pagingPolicy.Id
+        Register-SgPsTestCleanup -Description "Delete policy principal paging policy" -Action {
+            param($Ctx)
+            Invoke-SafeguardMethod -Insecure Core DELETE "AccessPolicies/$($Ctx.SuiteData['PagingPolicyId'])" | Out-Null
+            $count = Invoke-SafeguardMethod -Insecure Core GET AccessPolicies -Parameters @{ filter = "Id eq $($Ctx.SuiteData['PagingPolicyId'])"; count = $true }
+            if ($count -ne 0) { throw "Policy principal paging policy was not deleted" }
+        }
     }
 
     Execute = {
@@ -334,6 +362,29 @@
             $generic = Get-SafeguardAccessPolicy -Insecure $assignedPolicy.Id | ConvertTo-Json -Depth 100 -Compress
             $raw = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$($assignedPolicy.Id)" | ConvertTo-Json -Depth 100 -Compress
             $assignmentBefore -ceq $after -and $generic -ceq $raw
+        }
+        Test-SgPsAssert "Policy principal getters accept explicit connection details" {
+            $connection = @{ Appliance = $Context.Appliance; AccessToken = $SafeguardSession.AccessToken; Insecure = $true }
+            $qualified = "$($assignedRole.Name)\$($assignedPolicy.Name)"
+            $requesters = @(Get-SafeguardAccessPolicyRequester @connection $qualified -Fields Id,PrincipalKind)
+            $reviewers = @(Get-SafeguardAccessPolicyReviewer @connection $qualified -Fields Id,PrincipalKind)
+            $sets = @(Get-SafeguardAccessPolicyApprover @connection $qualified -Fields Id,PrincipalKind)
+            (Get-AssignmentKeys $requesters) -eq $assignedExpected -and (Get-AssignmentKeys $reviewers) -eq $assignedExpected -and
+                $sets.Count -eq 2 -and (Get-AssignmentKeys ($sets | Where-Object RequiredApprovers -eq 2).Approvers) -eq $assignedExpected
+        }
+        Test-SgPsAssert "Reviewer and approver getters read every assignment across pages exactly once" {
+            $id = $Context.SuiteData["PagingPolicyId"]
+            $expected = ($Context.SuiteData["PrincipalPagingGroups"].Id | Sort-Object) -join ","
+            $rawReviewerCount = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$id/Reviewers" -Parameters @{ count = $true }
+            $rawSetCount = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$id/ApproverSets" -Parameters @{ count = $true }
+            $reviewers = @(Get-SafeguardAccessPolicyReviewer -Insecure $id -Fields Id,PrincipalKind)
+            $sets = @(Get-SafeguardAccessPolicyApprover -Insecure $id -Fields Id,PrincipalKind)
+            $setApprovers = @($sets | ForEach-Object { @($_.Approvers) })
+            $rawReviewerCount -eq 101 -and $rawSetCount -eq 101 -and
+                $reviewers.Count -eq 101 -and (($reviewers.Id | Sort-Object) -join ",") -eq $expected -and
+                @($reviewers | Where-Object PrincipalKind -ne "Group").Count -eq 0 -and
+                $sets.Count -eq 101 -and @($sets | Where-Object { $_.RequiredApprovers -ne 1 -or @($_.Approvers).Count -ne 1 }).Count -eq 0 -and
+                (($setApprovers.Id | Sort-Object) -join ",") -eq $expected
         }
         foreach ($command in @("Get-SafeguardAccessPolicyApprover", "Get-SafeguardAccessPolicyReviewer", "Get-SafeguardAccessPolicyRequester")) {
             Test-SgPsAssert "$command emits no objects for empty assignments" {
