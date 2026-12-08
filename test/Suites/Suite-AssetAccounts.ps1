@@ -39,6 +39,20 @@
         $Context.SuiteData["TestAccount2"] = $testAccount2
         $Context.SuiteData["TestPassword"] = $testPassword
 
+        $owner = New-SafeguardUser -Insecure -Provider -1 -NewUserName "${prefix}_AccountOwner" `
+            -Password (ConvertTo-SecureString ("Owner9!aA" + [guid]::NewGuid().ToString("N")) -AsPlainText -Force)
+        $Context.SuiteData["OwnerId"] = $owner.Id
+        Register-SgPsTestCleanup -Description "Delete account ownership test user" -Action {
+            param($Ctx)
+            Remove-SafeguardUser -Insecure $Ctx.SuiteData["OwnerId"] | Out-Null
+        }
+        $group = New-SafeguardUserGroup -Insecure "${prefix}_AccountOwners"
+        $Context.SuiteData["OwnerGroupId"] = $group.Id
+        Register-SgPsTestCleanup -Description "Delete account ownership test group" -Action {
+            param($Ctx)
+            Remove-SafeguardUserGroup -Insecure $Ctx.SuiteData["OwnerGroupId"] | Out-Null
+        }
+
         $partition = New-SafeguardAssetPartition -Insecure -Name $scopedPartition
         $Context.SuiteData["ScopedPartitionId"] = $partition.Id
         $Context.SuiteData["ScopedPartitionName"] = $partition.Name
@@ -265,6 +279,93 @@
         $scopedAssetName = $Context.SuiteData["ScopedAssetName"]
         $partitionId = $Context.SuiteData["ScopedPartitionId"]
         $partitionName = $Context.SuiteData["ScopedPartitionName"]
+
+        $duplicate = New-SafeguardAssetAccount -Insecure -ParentAsset $assetId -NewAccountName $scopedAccountName
+        $Context.SuiteData["DuplicateOwnerAccountId"] = $duplicate.Id
+        Register-SgPsTestCleanup -Description "Delete duplicate-name ownership test account" -Action {
+            param($Ctx)
+            Remove-SafeguardAssetAccount -Insecure -AccountToDelete $Ctx.SuiteData["DuplicateOwnerAccountId"] | Out-Null
+        }
+
+        Test-SgPsAssert "Account owner getter emits no objects after explicit clearing" {
+            Invoke-SafeguardMethod -Insecure Core PUT "AssetAccounts/$scopedAccountId/ManagedBy" -JsonBody "[]" | Out-Null
+            @(Get-SafeguardAssetAccountOwner -Insecure -AccountToGet $scopedAccountId).Count -eq 0
+        }
+        Test-SgPsAssert "Account ownership supports assigned users and groups independently of asset ownership" {
+            $body = @(
+                @{ Id = $Context.SuiteData["OwnerId"]; PrincipalKind = "User" }
+                @{ Id = $Context.SuiteData["OwnerGroupId"]; PrincipalKind = "Group" }
+            )
+            Invoke-SafeguardMethod -Insecure Core PUT "AssetAccounts/$scopedAccountId/ManagedBy" -Body $body | Out-Null
+            Invoke-SafeguardMethod -Insecure Core PUT "Assets/$scopedAssetId/ManagedBy" -Body $body | Out-Null
+            $raw = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$scopedAccountId" -Parameters @{ fields = "Id,ManagedBy" }
+            $keys = ($raw.ManagedBy | ForEach-Object { "$($_.PrincipalKind):$($_.Id)" } | Sort-Object) -join ","
+            $keys -eq "Group:$($Context.SuiteData['OwnerGroupId']),User:$($Context.SuiteData['OwnerId'])"
+        }
+        foreach ($case in @(
+            @{ Label = "account ID"; Arguments = @{ AccountToGet = $scopedAccountId } }
+            @{ Label = "asset and account IDs"; Arguments = @{ AssetToGet = $scopedAssetId; AccountToGet = $scopedAccountId } }
+            @{ Label = "names and partition ID"; Arguments = @{ AssetToGet = $scopedAssetName; AccountToGet = $scopedAccountName; AssetPartitionId = $partitionId } }
+            @{ Label = "account name and partition name"; Arguments = @{ AccountToGet = $scopedAccountName; AssetPartition = $partitionName } }
+            @{ Label = "objects and partition object"; Arguments = @{ AssetToGet = @{ Id = $scopedAssetId }; AccountToGet = @{ Id = $scopedAccountId }; AssetPartition = @{ Id = $partitionId } } }
+            @{ Label = "partition ID precedence"; Arguments = @{ AccountToGet = $scopedAccountId; AssetPartitionId = $partitionId; AssetPartition = "${partitionName}_Missing" } }
+        )) {
+            $arguments = $case.Arguments
+            Test-SgPsAssert "Account owner getter returns exact principal IDs/kinds using $($case.Label)" {
+                $before = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$scopedAccountId/ManagedBy" -JsonOutput
+                $owners = @(Get-SafeguardAssetAccountOwner -Insecure @arguments -Fields Id,PrincipalKind)
+                $keys = ($owners | ForEach-Object { "$($_.PrincipalKind):$($_.Id)" } | Sort-Object) -join ","
+                $after = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$scopedAccountId/ManagedBy" -JsonOutput
+                $owners.Count -eq 2 -and @($owners[0].PSObject.Properties.Name).Count -eq 2 -and
+                    $keys -eq "Group:$($Context.SuiteData['OwnerGroupId']),User:$($Context.SuiteData['OwnerId'])" -and $before -ceq $after
+            }
+        }
+        Test-SgPsAssert "Owner getters respect named and current partition scope" {
+            Enter-SafeguardAssetPartition -Insecure $partitionId
+            try {
+                $assetOwners = @(Get-SafeguardAssetOwner -Insecure $scopedAssetName -Fields Id,PrincipalKind)
+                $accountOwners = @(Get-SafeguardAssetAccountOwner -Insecure -AccountToGet $scopedAccountName -Fields Id,PrincipalKind)
+                $explicitOwners = @(Get-SafeguardAssetOwner -Insecure @{ Id = $scopedAssetId } -AssetPartition $partitionName -Fields Id,PrincipalKind)
+                $assetOwners.Count -eq 2 -and $accountOwners.Count -eq 2 -and $explicitOwners.Count -eq 2 -and
+                    ($assetOwners | ConvertTo-Json -Depth 100 -Compress) -ceq ($accountOwners | ConvertTo-Json -Depth 100 -Compress) -and
+                    ($assetOwners | ConvertTo-Json -Depth 100 -Compress) -ceq ($explicitOwners | ConvertTo-Json -Depth 100 -Compress)
+            } finally { Exit-SafeguardAssetPartition }
+        }
+        Test-SgPsAssertThrows "Account owner getter rejects mismatched asset and account IDs without partition scoping" {
+            Get-SafeguardAssetAccountOwner -Insecure $assetId $scopedAccountId
+        } -ExpectedMessage "does not belong"
+        Test-SgPsAssertThrows "Account owner getter rejects an account from another partition" {
+            Get-SafeguardAssetAccountOwner -Insecure -AccountToGet $scopedAccountId -AssetPartitionId -1
+        } -ExpectedMessage "Unable to find"
+        Test-SgPsAssertThrows "Asset owner getter rejects an asset from another partition" {
+            Get-SafeguardAssetOwner -Insecure $scopedAssetId -AssetPartitionId -1
+        } -ExpectedMessage "Unable to find"
+        Test-SgPsAssertThrows "Account owner getter rejects an unknown ID" {
+            Get-SafeguardAssetAccountOwner -Insecure -AccountToGet ([int]::MaxValue)
+        } -ExpectedMessage "404"
+        Test-SgPsAssertThrows "Account owner getter rejects an unknown account name" {
+            Get-SafeguardAssetAccountOwner -Insecure $scopedAssetId "${scopedAccountName}_Missing"
+        } -ExpectedMessage "Unable to find"
+        Test-SgPsAssertThrows "Account owner getter rejects an ambiguous unscoped account name" {
+            Get-SafeguardAssetAccountOwner -Insecure -AccountToGet $scopedAccountName
+        } -ExpectedMessage "Found 2 accounts"
+        Test-SgPsAssertThrows "Account owner getter rejects invalid principal fields" {
+            Get-SafeguardAssetAccountOwner -Insecure -AccountToGet $scopedAccountId -Fields NotAnIdentityField
+        } -ExpectedMessage "70002"
+        Test-SgPsAssert "Account owner getter supports principal field exclusion" {
+            $owners = @(Get-SafeguardAssetAccountOwner -Insecure -AccountToGet $scopedAccountId -Fields "-Name")
+            $owners.Count -eq 2 -and $owners[0].Id -and $null -eq $owners[0].PSObject.Properties["Name"]
+        }
+
+        Test-SgPsAssert "Account owner getter observes removals without changing asset assignments or generic account output" {
+            Invoke-SafeguardMethod -Insecure Core PUT "AssetAccounts/$scopedAccountId/ManagedBy" -JsonBody "[]" | Out-Null
+            $raw = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$scopedAccountId" -Parameters @{ fields = "Id,ManagedBy" }
+            $generic = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId -Fields Id,ManagedBy
+            @(Get-SafeguardAssetAccountOwner -Insecure -AccountToGet $scopedAccountId).Count -eq 0 -and
+                @($raw.ManagedBy).Count -eq 0 -and
+                ($generic | ConvertTo-Json -Depth 100 -Compress) -ceq ($raw | ConvertTo-Json -Depth 100 -Compress) -and
+                @(Get-SafeguardAssetOwner -Insecure $scopedAssetId).Count -eq 2
+        }
 
         # --- Partition-scoped account resolution ---
         foreach ($case in @(

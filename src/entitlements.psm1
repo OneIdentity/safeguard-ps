@@ -129,6 +129,71 @@ function Get-SafeguardEntitlement
 
 <#
 .SYNOPSIS
+Get the user and group principals assigned to an entitlement.
+
+.DESCRIPTION
+Returns all assigned identities from Roles/{id}/Members, following collection pages.
+Groups are returned as groups, not expanded into users. An empty membership emits
+no objects. Lookup, ambiguity, and API authorization errors are not suppressed.
+
+.PARAMETER Appliance
+IP address or hostname of a Safeguard appliance.
+
+.PARAMETER AccessToken
+Bearer token for the Safeguard Web API. Omit to use the current session.
+
+.PARAMETER Insecure
+Ignore verification of the appliance SSL certificate.
+
+.PARAMETER EntitlementToGet
+Entitlement ID, name, or object with an Id.
+
+.PARAMETER Fields
+Identity property names to return, not entitlement properties. Uses the API fields
+syntax, including a leading '-' to exclude properties.
+
+.INPUTS
+None.
+
+.OUTPUTS
+Assigned Safeguard user and group identity objects.
+
+.EXAMPLE
+Get-SafeguardEntitlementMember "Operations" -Fields Id,Name,PrincipalKind
+
+.EXAMPLE
+$members = @(Get-SafeguardEntitlementMember -EntitlementToGet $entitlement)
+
+.LINK
+Get-SafeguardAccessPolicyRequester
+#>
+function Get-SafeguardEntitlementMember
+{
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true,Position=0)]
+        [ValidateNotNullOrEmpty()]
+        [object]$EntitlementToGet,
+        [string[]]$Fields
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local -Function Get-SafeguardAssignmentCollection,New-SafeguardListQueryParameter
+    $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
+    $local:EntitlementId = Resolve-SafeguardEntitlementId @local:Connection $EntitlementToGet
+    $local:Parameters = New-SafeguardListQueryParameter $PSBoundParameters
+    $local:Parameters["orderby"] = "Id"
+    Get-SafeguardAssignmentCollection @local:Connection -RelativeUrl "Roles/$($local:EntitlementId)/Members" -Parameters $local:Parameters
+}
+
+<#
+.SYNOPSIS
 Create a new Entitlement in Safeguard via the Web API.
 
 .DESCRIPTION

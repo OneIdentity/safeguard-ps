@@ -26,6 +26,10 @@
         $user = New-SafeguardUser -Insecure -Provider -1 -NewUserName $testUser -Password $secPwd
         $Context.SuiteData["UserId"] = $user.Id
         $Context.SuiteData["TestUser"] = $testUser
+        Register-SgPsTestCleanup -Description "Delete entitlement test user" -Action {
+            param($Ctx)
+            Remove-SafeguardUser -Insecure $Ctx.SuiteData["UserId"] | Out-Null
+        }
 
         $group = New-SafeguardUserGroup -Insecure $testGroup
         $Context.SuiteData["GroupId"] = $group.Id
@@ -35,9 +39,24 @@
             param($Ctx)
             try { Remove-SafeguardUserGroup -Insecure $Ctx.SuiteData['GroupId'] } catch {}
         }
-        Register-SgPsTestCleanup -Description "Delete entitlement test user" -Action {
+        $Context.SuiteData["PagingGroups"] = [System.Collections.Generic.List[object]]::new()
+        Register-SgPsTestCleanup -Description "Delete membership paging groups" -Action {
             param($Ctx)
-            try { Remove-SafeguardUser -Insecure $Ctx.SuiteData['UserId'] } catch {}
+            foreach ($item in $Ctx.SuiteData["PagingGroups"]) {
+                Remove-SafeguardUserGroup -Insecure $item.Id | Out-Null
+            }
+        }
+        for ($i = 0; $i -lt 101; $i++) {
+            $item = New-SafeguardUserGroup -Insecure "${prefix}_MemberPage$i"
+            $Context.SuiteData["PagingGroups"].Add($item)
+        }
+        $pagingRole = New-SafeguardEntitlement -Insecure "${prefix}_MemberPages" -MemberGroups $Context.SuiteData["PagingGroups"].Id
+        $Context.SuiteData["PagingRoleId"] = $pagingRole.Id
+        Register-SgPsTestCleanup -Description "Delete membership paging entitlement" -Action {
+            param($Ctx)
+            Remove-SafeguardEntitlement -Insecure $Ctx.SuiteData["PagingRoleId"] | Out-Null
+            $count = Invoke-SafeguardMethod -Insecure Core GET Roles -Parameters @{ filter = "Id eq $($Ctx.SuiteData['PagingRoleId'])"; count = $true }
+            if ($count -ne 0) { throw "Membership paging entitlement was not deleted" }
         }
     }
 
@@ -103,6 +122,21 @@
         }
 
         # --- Edit-SafeguardEntitlement (attributes) ---
+        Test-SgPsAssert "Entitlement member getter emits no objects for empty membership" {
+            @(Get-SafeguardEntitlementMember -Insecure $Context.SuiteData["EntitlementId"]).Count -eq 0
+        }
+
+        Test-SgPsAssert "Entitlement member getter reads every assigned group across pages exactly once" {
+            $id = $Context.SuiteData["PagingRoleId"]
+            $count = Invoke-SafeguardMethod -Insecure Core GET "Roles/$id/Members" -Parameters @{ count = $true }
+            $members = @(Get-SafeguardEntitlementMember -Insecure $id -Fields Id,PrincipalKind)
+            $expected = ($Context.SuiteData["PagingGroups"].Id | Sort-Object) -join ","
+            $count -eq 101 -and $members.Count -eq 101 -and
+                (($members.Id | Sort-Object) -join ",") -eq $expected -and
+                @($members | Where-Object PrincipalKind -ne "Group").Count -eq 0
+        }
+
+        # --- Edit-SafeguardEntitlement (attributes) ---
         Test-SgPsAssert "Edit-SafeguardEntitlement updates description" {
             $updated = Edit-SafeguardEntitlement -Insecure $Context.SuiteData["EntitlementId"] -Description "Updated description"
             $updated.Description -eq "Updated description"
@@ -146,6 +180,34 @@
         }
 
         # --- Remove-SafeguardEntitlementMember (user) ---
+        foreach ($selector in @($Context.SuiteData["EntitlementId"], $testEntitlement, @{ Id = $Context.SuiteData["EntitlementId"] })) {
+            Test-SgPsAssert "Entitlement member getter preserves exact user/group assignments using $selector" {
+                $id = $Context.SuiteData["EntitlementId"]
+                $before = Invoke-SafeguardMethod -Insecure Core GET "Roles/$id/Members" -JsonOutput
+                $members = @(Get-SafeguardEntitlementMember -Insecure $selector -Fields Id,PrincipalKind)
+                $actual = ($members | ForEach-Object { "$($_.PrincipalKind):$($_.Id)" } | Sort-Object) -join ","
+                $expected = "Group:$($Context.SuiteData['GroupId']),User:$($Context.SuiteData['UserId'])"
+                $after = Invoke-SafeguardMethod -Insecure Core GET "Roles/$id/Members" -JsonOutput
+                $members.Count -eq 2 -and $actual -eq $expected -and $before -ceq $after -and
+                    @($members[0].PSObject.Properties.Name).Count -eq 2
+            }
+        }
+        Test-SgPsAssert "Entitlement member getter accepts explicit connection details" {
+            $members = @(Get-SafeguardEntitlementMember -Appliance $Context.Appliance -AccessToken $SafeguardSession.AccessToken `
+                -Insecure $Context.SuiteData["EntitlementId"] -Fields Id)
+            $members.Count -eq 2 -and $Context.SuiteData["UserId"] -in $members.Id -and $Context.SuiteData["GroupId"] -in $members.Id
+        }
+        Test-SgPsAssertThrows "Entitlement member getter rejects a missing name" {
+            Get-SafeguardEntitlementMember -Insecure "$($Context.TestPrefix)_MissingEntitlement"
+        } -ExpectedMessage "Unable to find"
+        Test-SgPsAssertThrows "Entitlement member getter propagates a nonexistent ID" {
+            Get-SafeguardEntitlementMember -Insecure ([int]::MaxValue)
+        } -ExpectedMessage "404"
+        Test-SgPsAssertThrows "Entitlement member getter rejects invalid identity fields" {
+            Get-SafeguardEntitlementMember -Insecure $Context.SuiteData["EntitlementId"] -Fields NotAnIdentityField
+        } -ExpectedMessage "70002"
+
+        # --- Remove-SafeguardEntitlementMember (user) ---
         Test-SgPsAssert "Remove-SafeguardEntitlementMember removes a user" {
             Remove-SafeguardEntitlementMember -Insecure $Context.SuiteData["EntitlementId"] -Users $Context.SuiteData["TestUser"]
             $entl = Get-SafeguardEntitlement -Insecure $Context.SuiteData["EntitlementId"]
@@ -159,6 +221,13 @@
             $entl = Get-SafeguardEntitlement -Insecure $Context.SuiteData["EntitlementId"]
             $hasGroup = @($entl.Members) | Where-Object { $_.Id -eq $Context.SuiteData["GroupId"] }
             $null -eq $hasGroup
+        }
+
+        # --- New-SafeguardEntitlement (second, for remove test) ---
+        Test-SgPsAssert "Entitlement member getter observes persisted member removals" {
+            $id = $Context.SuiteData["EntitlementId"]
+            $count = Invoke-SafeguardMethod -Insecure Core GET "Roles/$id/Members" -Parameters @{ count = $true }
+            $count -eq 0 -and @(Get-SafeguardEntitlementMember -Insecure $id).Count -eq 0
         }
 
         # --- New-SafeguardEntitlement (second, for remove test) ---

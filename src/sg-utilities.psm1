@@ -67,6 +67,38 @@ function New-SafeguardListQueryParameter
     $local:Parameters
 }
 
+function Get-SafeguardAssignmentCollection
+{
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true)]
+        [string]$RelativeUrl,
+        [hashtable]$Parameters = @{}
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Query = $Parameters.Clone()
+    $local:Query["page"] = 0
+    $local:Query["limit"] = 100
+    do
+    {
+        $local:Items = Invoke-SafeguardMethod -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
+            Core GET $RelativeUrl -Parameters $local:Query
+        foreach ($local:Item in $local:Items)
+        {
+            $local:Item
+        }
+        $local:Query["page"]++
+        # An empty page, rather than a short page, also handles appliance page-size caps.
+    } while ($null -ne $local:Items -and $local:Items.Count -gt 0)
+}
+
 function Out-SafeguardExceptionIfPossible
 {
     [CmdletBinding()]

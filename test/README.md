@@ -55,6 +55,31 @@ polling address selection. End-to-end welcome wizard validation requires a
 disposable, uninitialized SPS appliance; do not run setup against an appliance
 whose configuration must be retained.
 
+## Assigned-principal and Owner Reporting
+
+The Entitlements, Policies, Assets, and AssetAccounts suites exercise the assigned
+member, requester, approver, reviewer, and owner getters with disposable user/group
+fixtures. They compare exact principal IDs and kinds with known assignments and
+independent API reads, including field selection, empty collections, lookup/scoping
+errors, persisted changes/removals, and read-only behavior. The Policies suite also verifies
+distinct approval sets/quorums and real authorization failures for all six getters.
+Entitlements creates 101 groups to exercise membership paging beyond one page.
+AssetPartitions provides adjacent partition-owner and resolver coverage.
+
+Run against a disposable lab using a unique `-TestPrefix` and export a report:
+
+```powershell
+.\test\Invoke-SafeguardPsTests.ps1 -Appliance <address> `
+    -Suite Entitlements,Policies,Assets,AssetAccounts,AssetPartitions `
+    -TestPrefix <unique-prefix> -ReportPath <report.json>
+```
+
+The bootstrap user needs permission to create the runner's disposable full-role
+administrator. No device-login flow is required. The existing Assets
+DirectoryPassword regression scenario renames an existing directory temporarily;
+do not run that scenario where existing business objects must remain untouched.
+Missing required fixtures or skipped reporting scenarios are validation gaps.
+
 ## Directory Creation Tests
 
 The `Directories` suite creates temporary assets in its own partition and deletes
