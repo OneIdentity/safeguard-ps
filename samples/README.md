@@ -24,6 +24,53 @@ $bytes = Get-SafeguardA2aFile vault.example.com $apiKey -CertificateObject $clie
 
 `Get-SafeguardA2aFile` returns the exact bytes in memory and does not write a file itself.
 
+## Advanced access policy authoring
+
+`Add-SafeguardAccessPolicy` and `Edit-SafeguardAccessPolicy` accept named inputs for
+multiple approval sets, v4 session connection settings, absolute expiration, and weekly
+allowed hours. `Get-Help Add-SafeguardAccessPolicy -Full` and
+`Get-Help Edit-SafeguardAccessPolicy -Full` show the complete parameter help and examples.
+
+Connection settings come from an enabled connection policy on a trusted SPS cluster.
+There is no dedicated connection-policy getter, so use the API endpoint:
+
+```powershell
+$trustedSessionModules = @(Get-SafeguardSessionCluster | Where-Object Trusted | Select-Object -ExpandProperty Id)
+$connectionPolicy = Invoke-SafeguardMethod Core GET "Cluster/SessionModules/ConnectionPolicies" |
+    Where-Object {
+        $_.SessionModuleConnectionId -in $trustedSessionModules -and $_.Protocol -eq "Rdp" -and
+        -not $_.IsPolicyDisabled -and $_.PolicyCapabilities -contains "CredentialInjection" -and
+        $_.PolicyCapabilities -contains "SppInitiated"
+    } | Select-Object -First 1
+if (-not $connectionPolicy) { throw "No enabled SPP-initiated RDP connection policy was found on a trusted SPS cluster." }
+```
+
+Use the policy's `SessionModuleConnectionId` and `Id` together. For Add, the following
+creates two approval stages and allows weekday requests during appliance hour slots 9
+through 16. The group-backed quorum can be met by multiple members of the group:
+
+```powershell
+$sets = @(
+    @{ RequiredApprovers = 2; ApproverGroups = @("Operations Approvers") }
+    @{ RequiredApprovers = 1; ApproverUsers = @("local\security-reviewer") }
+)
+
+Add-SafeguardAccessPolicy -Entitlement "Lab Administrator" -Name "RDP with approvals" -AccessRequestType RDP `
+    -ScopeAssets "server01" -SessionAccessAccountType LinkedAccount `
+    -SessionModuleConnectionId $connectionPolicy.SessionModuleConnectionId `
+    -SessionConnectionPolicyRef $connectionPolicy.Id -RdpShowWallpaper $true `
+    -ApproverSets $sets -ExpirationDate ([DateTimeOffset]"2027-01-31T18:00:00-07:00") `
+    -EnableHourlyRestrictions $true -MondayValidHours @(9..16) -TuesdayValidHours @(9..16) `
+    -WednesdayValidHours @(9..16) -ThursdayValidHours @(9..16) -FridayValidHours @(9..16)
+```
+
+On Edit, each supplied session or schedule input updates only that field; omission
+preserves the stored value. Explicit `$null` clears `SessionModuleConnectionId` or
+`ExpirationDate`, an empty `SessionConnectionPolicyRef` clears that reference, and an
+empty day array clears only that day's schedule. Disabling hourly restrictions retains
+the configured schedule. `ApproverSets` replaces all approval sets while preserving
+unrelated approval properties, including escalation settings.
+
 ## Sample Scripts
 
 - **certificate-user-demo.ps1**

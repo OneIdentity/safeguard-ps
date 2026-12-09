@@ -1750,17 +1750,22 @@ can satisfy a quorum greater than the number of directly listed principals.
 Cannot be combined with legacy ApproverUsers or ApproverGroups.
 
 .PARAMETER SessionModuleConnectionId
-The v4 SessionProperties connection ID. Explicit null clears it.
+The v4 SessionProperties connection ID. Explicit null clears it. To find a
+connection, list enabled connection policies for a trusted SPS cluster using
+`Invoke-SafeguardMethod Core GET "Cluster/SessionModules/ConnectionPolicies"`
+and use its SessionModuleConnectionId.
 
 .PARAMETER SessionConnectionPolicyRef
 The v4 SessionProperties connection policy reference. Explicit empty string clears it
-to null. The API may save invalid choices with InvalidConnectionPolicy=true.
+to null. Use the Id from an enabled connection policy on a trusted SPS cluster. The
+API may save invalid choices with InvalidConnectionPolicy=true.
 
 .PARAMETER RdpShowWallpaper
-The v4 wallpaper setting. Explicit false disables it. Client rendering needs separate
-verification; the appliance may normalize this desktop setting for application sessions.
-Older recording, clipboard, command-detection, SFTP/SCP, and X11 fields
-are not v4 convenience controls.
+The v4 wallpaper setting included with the policy's session settings and forwarded as
+SessionRdpShowWallpaper on RDP access requests for session handling. Explicit false
+disables it. The appliance may normalize this setting for application sessions.
+Older recording, clipboard, command-detection, SFTP/SCP, and X11 fields are not v4
+convenience controls.
 
 .PARAMETER ExpirationDate
 Absolute expiration as an offset-aware ISO 8601 timestamp. Null clears expiration;
@@ -1828,6 +1833,26 @@ $sets = @(
 Add-SafeguardAccessPolicy 5 "Multi-stage approval" Password -ApproverSets $sets `
     -ExpirationDate ([DateTimeOffset]"2027-01-31T18:00:00-07:00") `
     -EnableHourlyRestrictions $true -MondayValidHours @(8,9,10) -FridayValidHours @(0,23)
+
+Creates two approval stages. The group-backed quorum can be satisfied by multiple
+members of the group; allowed hours use appliance time.
+
+.EXAMPLE
+$trustedSessionModules = @(Get-SafeguardSessionCluster | Where-Object Trusted | Select-Object -ExpandProperty Id)
+$connectionPolicy = Invoke-SafeguardMethod Core GET "Cluster/SessionModules/ConnectionPolicies" |
+    Where-Object {
+        $_.SessionModuleConnectionId -in $trustedSessionModules -and $_.Protocol -eq "Rdp" -and
+        -not $_.IsPolicyDisabled -and $_.PolicyCapabilities -contains "CredentialInjection" -and
+        $_.PolicyCapabilities -contains "SppInitiated"
+    } | Select-Object -First 1
+if (-not $connectionPolicy) { throw "No enabled SPP-initiated RDP connection policy was found on a trusted SPS cluster." }
+
+Add-SafeguardAccessPolicy -Entitlement "Lab Administrator" -Name "RDP with SPS" -AccessRequestType RDP `
+    -ScopeAssets "server01" -SessionAccessAccountType LinkedAccount `
+    -SessionModuleConnectionId $connectionPolicy.SessionModuleConnectionId `
+    -SessionConnectionPolicyRef $connectionPolicy.Id -RdpShowWallpaper $true
+
+The connection policy Id and session module ID come from the same enabled SPS policy.
 #>
 function Add-SafeguardAccessPolicy
 {
@@ -2287,18 +2312,23 @@ Cannot be combined with legacy approvers or active NoApproval. Omission preserve
 
 .PARAMETER SessionModuleConnectionId
 Updates only this v4 SessionProperties leaf. Null clears it; omission preserves it.
-The other connection value need not be supplied if it is already stored.
+The other connection value need not be supplied if it is already stored. To find a
+connection, list policies with `Invoke-SafeguardMethod Core GET
+"Cluster/SessionModules/ConnectionPolicies"` and choose an enabled policy on a trusted
+SPS cluster with the required protocol and capabilities.
 
 .PARAMETER SessionConnectionPolicyRef
 Updates only this v4 connection reference. Empty string clears it to null; omission
-preserves it. Invalid references may be saved with InvalidConnectionPolicy=true.
+preserves it. Use the Id from an enabled policy on a trusted SPS cluster. Invalid
+references may be saved with InvalidConnectionPolicy=true.
 
 .PARAMETER RdpShowWallpaper
 Updates only the v4 wallpaper leaf; false disables it. Other session and RDP application
 settings are retained. Unlike Set-SafeguardAccessPolicySessionProperty, these inputs do
-not replace SessionProperties. Client rendering needs separate verification. Older
-recording, clipboard, command-detection, SFTP/SCP, and X11 fields are not v4 controls.
-The appliance may normalize the wallpaper setting for application sessions.
+not replace SessionProperties. SPP forwards the value as SessionRdpShowWallpaper on RDP
+access requests for session handling. The appliance may normalize it for application
+sessions. Older recording, clipboard, command-detection, SFTP/SCP, and X11 fields are
+not v4 controls.
 
 .PARAMETER ExpirationDate
 Absolute offset-aware expiration serialized as ISO 8601. Null clears it; omission
@@ -2369,6 +2399,14 @@ Edit-SafeguardAccessPolicy 123 -ApproverSets @(
 )
 
 Replace all approval sets without replacing escalation settings.
+
+.EXAMPLE
+Edit-SafeguardAccessPolicy 123 -EnableHourlyRestrictions $true `
+    -MondayValidHours @(9..16) -TuesdayValidHours @(9..16) `
+    -WednesdayValidHours @(9..16) -ThursdayValidHours @(9..16) -FridayValidHours @(9..16)
+
+Allow requests during hour slots 9-16 on weekdays, using appliance time. Omitted days
+retain their existing schedules.
 #>
 function Edit-SafeguardAccessPolicy
 {
