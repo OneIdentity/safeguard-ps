@@ -157,6 +157,172 @@
         $account = $Context.SuiteData["Account"]
         $otherAccount = $Context.SuiteData["OtherHostShared"]
 
+        $advanced = Add-SafeguardAccessPolicy -Insecure $Context.SuiteData["RoleId"] "$($Context.TestPrefix)_AdvancedSession" RDPApp `
+            -ScopeAccounts $account.Id -RdpApplicationHostAsset $hostAsset.Id -RdpApplicationHostAccount $account.Id `
+            -RdpApplicationDisplayName "Advanced application" `
+            -RdpApplicationProgram "notepad.exe" -RdpApplicationCmdLine "advanced arguments"
+        $advancedId = $advanced.Id
+        Register-SgPsTestCleanup -Description "Delete advanced session policy" -Action ({
+            param($Ctx)
+            Remove-SafeguardAccessPolicy -Insecure $advancedId | Out-Null
+        }.GetNewClosure())
+        $advancedBefore = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
+        Test-SgPsAssert "Session convenience Add preserves seven RDP application mappings" {
+            $rdp = $advancedBefore.SessionProperties.RemoteDesktopApplicationProperties
+            $valid = $rdp.ApplicationHostAssetId -eq $hostAsset.Id -and $rdp.ApplicationHostAccountId -eq $account.Id -and
+                $rdp.ApplicationDisplayName -eq "Advanced application" -and [string]::IsNullOrEmpty($rdp.ApplicationAlias) -and
+                $rdp.ApplicationProgram -eq "notepad.exe" -and $rdp.ApplicationCmdLine -eq "advanced arguments"
+            if (-not $valid) { throw "Unexpected session settings: $($advancedBefore.SessionProperties | ConvertTo-Json -Depth 100 -Compress)" }
+            $valid
+        }
+        Test-SgPsAssert "RDP alias replaces the program through existing leaf mappings" {
+            Edit-SafeguardAccessPolicy -Insecure $advancedId -RdpApplicationProgram "" -RdpApplicationCmdLine "" -RdpApplicationAlias "advanced-alias" | Out-Null
+            $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
+            $read.SessionProperties.RemoteDesktopApplicationProperties.ApplicationAlias -eq "advanced-alias" -and
+                [string]::IsNullOrEmpty($read.SessionProperties.RemoteDesktopApplicationProperties.ApplicationProgram)
+        }
+        $advancedBefore = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
+        $rdpBefore = $advancedBefore.SessionProperties.RemoteDesktopApplicationProperties | ConvertTo-Json -Depth 100 -Compress
+        # A dedicated account keeps access requests from matching the suite's other RDP policies.
+        # Requests require a stored password; this account belongs to a disposable non-routable asset.
+        Set-SafeguardAssetAccountPassword -Insecure -AccountToSet $otherAccount.Id `
+            -NewPassword (ConvertTo-SecureString "Wallpaper123!xyzABC" -AsPlainText -Force) | Out-Null
+        $wallpaperParameters = @{ ScopeAccounts = @($otherAccount.Id); RdpShowWallpaper = $true }
+        $connection = $Context.SuiteData["ConnectionPolicy"]
+        if ($connection) {
+            $wallpaperParameters.SessionModuleConnectionId = $connection.SessionModuleConnectionId
+            $wallpaperParameters.SessionConnectionPolicyRef = $connection.Id
+        }
+        $wallpaperPolicy = Add-SafeguardAccessPolicy -Insecure $Context.SuiteData["RoleId"] "$($Context.TestPrefix)_AdvancedWallpaper" RDP `
+            @wallpaperParameters
+        $wallpaperId = $wallpaperPolicy.Id
+        Register-SgPsTestCleanup -Description "Delete advanced wallpaper policy" -Action ({
+            param($Ctx)
+            Remove-SafeguardAccessPolicy -Insecure $wallpaperId | Out-Null
+        }.GetNewClosure())
+        Test-SgPsAssert "Desktop Add persists explicit true wallpaper" {
+            (Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$wallpaperId").SessionProperties.RdpShowWallpaper -eq $true
+        }
+        Test-SgPsAssert "Explicit false wallpaper updates a leaf and omission preserves it and RDP settings" {
+            Edit-SafeguardAccessPolicy -Insecure $wallpaperId -RdpShowWallpaper $false | Out-Null
+            Edit-SafeguardAccessPolicy -Insecure $wallpaperId -Description "Wallpaper omission" | Out-Null
+            Edit-SafeguardAccessPolicy -Insecure $advancedId -RdpShowWallpaper $false | Out-Null
+            Edit-SafeguardAccessPolicy -Insecure $advancedId -Description "Session leaf preservation" | Out-Null
+            $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
+            (Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$wallpaperId").SessionProperties.RdpShowWallpaper -eq $false -and
+                $read.SessionProperties.RdpShowWallpaper -eq $false -and
+                ($read.SessionProperties.RemoteDesktopApplicationProperties | ConvertTo-Json -Depth 100 -Compress) -eq $rdpBefore
+        }
+        if ($connection) {
+            Test-SgPsAssert "Access requests carry the policy wallpaper setting for the session module" {
+                $token = Connect-SgPsTestUser -Username $names.User -Password "SessionProps123!xyzABC"
+                $userConnection = @{ Appliance = $Context.Appliance; AccessToken = $token; Insecure = $true }
+                $observed = foreach ($show in $true, $false) {
+                    Edit-SafeguardAccessPolicy -Insecure $wallpaperId -RdpShowWallpaper $show | Out-Null
+                    $request = New-SafeguardAccessRequest @userConnection -AssetToUse $otherHost.Id -AccountToUse $otherAccount.Id `
+                        -AccessRequestType RDP -AllFields -NoClipboard
+                    try {
+                        $requestRead = Invoke-SafeguardMethod @userConnection Core GET "AccessRequests/$($request.Id)"
+                        $requestRead.AccessRequestType -eq "RemoteDesktop" -and $requestRead.SessionRdpShowWallpaper -eq $show
+                    } finally {
+                        Close-SafeguardAccessRequest @userConnection $request.Id | Out-Null
+                    }
+                }
+                @($observed | Where-Object { $_ -eq $true }).Count -eq 2
+            }
+        } else {
+            Test-SgPsSkip "Access request wallpaper setting" "No enabled SPP-initiated RDP connection fixture"
+        }
+        $connection = $Context.SuiteData["ConnectionPolicy"]
+        if ($connection) {
+            Test-SgPsAssert "Connection leaves update independently using the stored partner value" {
+                Edit-SafeguardAccessPolicy -Insecure $advancedId -SessionModuleConnectionId $connection.SessionModuleConnectionId | Out-Null
+                Edit-SafeguardAccessPolicy -Insecure $advancedId -SessionConnectionPolicyRef $connection.Id | Out-Null
+                $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
+                $read.SessionProperties.SessionModuleConnectionId -eq $connection.SessionModuleConnectionId -and
+                    $read.SessionProperties.SessionConnectionPolicyRef -eq $connection.Id -and
+                    $read.InvalidConnectionPolicy -eq $false -and
+                    ($read.SessionProperties.RemoteDesktopApplicationProperties | ConvertTo-Json -Depth 100 -Compress) -eq $rdpBefore
+            }
+            Test-SgPsAssert "Copy preserves valid session connection references without changing the source" {
+                $source = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId" -JsonOutput
+                $copy = Copy-SafeguardAccessPolicy -Insecure $advancedId -TargetEntitlement $Context.SuiteData["OtherRoleId"]
+                $copyId = $copy.Id
+                Register-SgPsTestCleanup -Description "Delete advanced session copy" -Action ({
+                    param($Ctx)
+                    Remove-SafeguardAccessPolicy -Insecure $copyId | Out-Null
+                }.GetNewClosure())
+                $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$copyId"
+                $read.SessionProperties.SessionModuleConnectionId -eq $connection.SessionModuleConnectionId -and
+                    $read.SessionProperties.SessionConnectionPolicyRef -eq $connection.Id -and
+                    ($read.SessionProperties.RemoteDesktopApplicationProperties | ConvertTo-Json -Depth 100 -Compress) -eq $rdpBefore -and
+                    (Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId" -JsonOutput) -eq $source
+            }
+        } else {
+            Test-SgPsSkip "Advanced valid connection update/copy" "No enabled SPP-initiated RDP connection fixture"
+        }
+        Test-SgPsAssert "Null connection ID and empty reference clear only those leaves" {
+            Edit-SafeguardAccessPolicy -Insecure $advancedId -SessionModuleConnectionId $null -SessionConnectionPolicyRef "" | Out-Null
+            $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
+            $null -eq $read.SessionProperties.SessionModuleConnectionId -and
+                $null -eq $read.SessionProperties.SessionConnectionPolicyRef -and $read.SessionProperties.RdpShowWallpaper -eq $false -and
+                ($read.SessionProperties.RemoteDesktopApplicationProperties | ConvertTo-Json -Depth 100 -Compress) -eq $rdpBefore
+        }
+        Test-SgPsAssert "Invalid connection choice preserves actual API rejection or saved invalid status" {
+            try {
+                $updated = Edit-SafeguardAccessPolicy -Insecure $advancedId -SessionModuleConnectionId ([int]::MaxValue) -SessionConnectionPolicyRef "missing-policy"
+            } catch {
+                if ($_.Exception.Message -notmatch "Invalid|connection|700|600") { throw }
+                return $true
+            }
+            $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
+            $updated.InvalidConnectionPolicy -eq $true -and $read.InvalidConnectionPolicy -eq $true
+        }
+        if ($env:SGPS_POLICY_SESSION_TARGET -and $env:SGPS_POLICY_SESSION_ACCOUNT) {
+            Test-SgPsAssert "Advanced connection references support an actual SSH target session" {
+                $target = Get-SafeguardPolicyAccount -Insecure -AssetToGet $env:SGPS_POLICY_SESSION_TARGET -AccountToGet $env:SGPS_POLICY_SESSION_ACCOUNT
+                $sshConnection = Invoke-SafeguardMethod -Insecure Core GET "Cluster/SessionModules/ConnectionPolicies" |
+                    Where-Object { $_.Protocol -eq "Ssh" -and -not $_.IsPolicyDisabled -and $_.PolicyCapabilities -contains "SppInitiated" } |
+                    Select-Object -First 1
+                if (-not $sshConnection) { throw "No enabled SPP-initiated SSH connection is provisioned" }
+                $sshPolicy = Add-SafeguardAccessPolicy -Insecure $Context.SuiteData["RoleId"] "$($Context.TestPrefix)_AdvancedSsh" Ssh `
+                    -ScopeAccounts $target.Id -ChangePasswordAfterCheckin $false `
+                    -SessionModuleConnectionId $sshConnection.SessionModuleConnectionId -SessionConnectionPolicyRef $sshConnection.Id
+                $sshPolicyId = $sshPolicy.Id
+                Register-SgPsTestCleanup -Description "Delete advanced SSH policy" -Action ({
+                    param($Ctx)
+                    Remove-SafeguardAccessPolicy -Insecure $sshPolicyId | Out-Null
+                }.GetNewClosure())
+                $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$sshPolicyId"
+                if ($read.InvalidConnectionPolicy -or $read.SessionProperties.SessionConnectionPolicyRef -ne $sshConnection.Id) {
+                    throw "SSH connection references were not valid on independent readback"
+                }
+                $token = Connect-SgPsTestUser -Username $names.User -Password "SessionProps123!xyzABC"
+                $userConnection = @{ Appliance = $Context.Appliance; AccessToken = $token; Insecure = $true }
+                $request = New-SafeguardAccessRequest @userConnection -AssetToUse $target.Asset.Id -AccountToUse $target.Id -AccessRequestType Ssh -AllFields -NoClipboard
+                try {
+                    $url = Get-SafeguardAccessRequestSshUrl @userConnection $request.Id
+                    $python = if ($env:SGPS_POLICY_SESSION_PYTHON) { $env:SGPS_POLICY_SESSION_PYTHON } else { "python" }
+                    $clientScript = Join-Path $PSScriptRoot "..\TestData\PolicySshSession.py"
+                    # Pass ticket-bearing data over stdin, never process arguments or logs.
+                    $output = @{ ConnectionUri = $url } | ConvertTo-Json -Depth 100 -Compress | & $python $clientScript 2>&1
+                    if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch "^sgps-session-ok$") {
+                        throw "SSH target command failed (exit $LASTEXITCODE): $($output -join '; ')"
+                    }
+                    # SPS brokers the credential, so WasCheckedOut stays false; the request's session record proves the launch.
+                    $requestRead = Invoke-SafeguardMethod @userConnection Core GET "AccessRequests/$($request.Id)"
+                    $requestRead.SessionModuleConnectionId -eq $sshConnection.SessionModuleConnectionId -and
+                        $requestRead.SessionConnectionPolicyRef -eq $sshConnection.Id -and @($requestRead.Sessions).Count -ge 1
+                } finally {
+                    Close-SafeguardAccessRequest @userConnection $request.Id | Out-Null
+                    $closed = Invoke-SafeguardMethod @userConnection Core GET "AccessRequests/$($request.Id)"
+                    if ($closed.State -in @("PendingApproval", "RequestAvailable", "SessionInitialized")) { throw "SSH request was not closed" }
+                }
+            }
+        } else {
+            Test-SgPsSkip "Advanced target session launch" "Set SGPS_POLICY_SESSION_TARGET and SGPS_POLICY_SESSION_ACCOUNT to an authorized provisioned SSH target/account"
+        }
+
         function Get-NonSessionConfiguration([int]$PolicyId) {
             $policy = Get-SafeguardAccessPolicy -Insecure $PolicyId
             $configuration = [ordered]@{}
