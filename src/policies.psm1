@@ -1,4 +1,147 @@
 <# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
+class SafeguardPolicyHoursAttribute : System.Management.Automation.ArgumentTransformationAttribute
+{
+    [object] Transform([System.Management.Automation.EngineIntrinsics]$engineIntrinsics, [object]$inputData)
+    {
+        # Validate before int[] binding can round fractions or convert null elements to zero.
+        if ($null -eq $inputData) { throw "Allowed hours must not be null. Use an empty array to clear a day." }
+        foreach ($hour in $inputData)
+        {
+            if ($null -eq $hour -or $hour -is [bool] -or [string]$hour -notmatch '^\d{1,2}$' -or [int]$hour -gt 23)
+            {
+                throw "Allowed hours must be integers from 0 through 23."
+            }
+        }
+        return $inputData
+    }
+}
+
+# Resolve descriptors without expanding group membership or carrying API set IDs.
+function Resolve-SafeguardAccessPolicyApproverSets
+{
+    [CmdletBinding()]
+    [OutputType([object[]], [hashtable])]
+    Param(
+        [string]$Appliance,
+        [object]$AccessToken,
+        [switch]$Insecure,
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [object[]]$ApproverSets
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    if (-not $ApproverSets -or $ApproverSets.Count -eq 0) { throw "ApproverSets must contain at least one descriptor." }
+    $local:Connection = @{ Appliance = $Appliance; AccessToken = $AccessToken; Insecure = $Insecure }
+    foreach ($local:Set in $ApproverSets)
+    {
+        if ($local:Set -isnot [System.Collections.IDictionary] -and $local:Set -isnot [PSCustomObject])
+        {
+            throw "Each approval set must be a descriptor with RequiredApprovers and ApproverUsers and/or ApproverGroups."
+        }
+        $local:Keys = if ($local:Set -is [System.Collections.IDictionary]) { @($local:Set.Keys) } else { @($local:Set.PSObject.Properties.Name) }
+        if (@($local:Keys | Where-Object { $_ -notin @("RequiredApprovers", "ApproverUsers", "ApproverGroups") }).Count -gt 0)
+        {
+            throw "Approval descriptors support only RequiredApprovers, ApproverUsers, and ApproverGroups."
+        }
+        $local:Quorum = $local:Set.RequiredApprovers
+        if ($null -eq $local:Quorum -or $local:Quorum -is [bool] -or [string]$local:Quorum -notmatch '^[1-9]\d*$' -or
+            $null -eq ($local:Quorum -as [int]))
+        {
+            throw "RequiredApprovers must be an integer greater than or equal to 1."
+        }
+        [object[]]$local:Principals = @()
+        foreach ($local:Kind in "User", "Group")
+        {
+            $local:Selectors = if ($local:Kind -eq "User") { $local:Set.ApproverUsers } else { $local:Set.ApproverGroups }
+            foreach ($local:Selector in $local:Selectors)
+            {
+                if ($null -eq $local:Selector -or [string]::IsNullOrWhiteSpace([string]$local:Selector))
+                {
+                    throw "Approval principals must not be null or empty."
+                }
+                if ($local:Kind -eq "User")
+                {
+                    $local:Resolved = @(Get-SafeguardUser @local:Connection -UserToGet $local:Selector)
+                }
+                else
+                {
+                    Import-Module -Name "$PSScriptRoot\groups.psm1" -Scope Local
+                    $local:Resolved = @(Get-SafeguardUserGroup @local:Connection -GroupToGet $local:Selector)
+                }
+                if ($local:Resolved.Count -ne 1 -or -not $local:Resolved[0].Id)
+                {
+                    throw "Unable to resolve approval $($local:Kind) '$local:Selector' uniquely."
+                }
+                $local:Principals += @{ Id = $local:Resolved[0].Id; PrincipalKind = $local:Kind }
+            }
+        }
+        if ($local:Principals.Count -eq 0) { throw "Each approval set requires at least one principal." }
+        @{ RequiredApprovers = [int]$local:Quorum; Approvers = $local:Principals }
+    }
+}
+
+function Set-SafeguardAccessPolicyAuthoringInput
+{
+    [CmdletBinding()]
+    Param(
+        [object]$Policy,
+        [System.Collections.IDictionary]$BoundParameters
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    foreach ($local:Container in "SessionProperties", "HourlyRestrictionProperties")
+    {
+        $local:Fields = if ($local:Container -eq "SessionProperties")
+        {
+            @("SessionModuleConnectionId", "SessionConnectionPolicyRef", "RdpShowWallpaper")
+        }
+        else
+        {
+            @("EnableHourlyRestrictions", "MondayValidHours", "TuesdayValidHours", "WednesdayValidHours",
+              "ThursdayValidHours", "FridayValidHours", "SaturdayValidHours", "SundayValidHours")
+        }
+        if (@($local:Fields | Where-Object { $BoundParameters.ContainsKey($_) }).Count -eq 0) { continue }
+        $local:Properties = @{}
+        if ($Policy.$local:Container -is [System.Collections.IDictionary])
+        {
+            foreach ($local:Key in $Policy.$local:Container.Keys) { $local:Properties[$local:Key] = $Policy.$local:Container[$local:Key] }
+        }
+        elseif ($null -ne $Policy.$local:Container)
+        {
+            foreach ($local:Property in $Policy.$local:Container.PSObject.Properties) { $local:Properties[$local:Property.Name] = $local:Property.Value }
+        }
+        foreach ($local:Field in $local:Fields)
+        {
+            if (-not $BoundParameters.ContainsKey($local:Field)) { continue }
+            $local:Value = $BoundParameters[$local:Field]
+            if ($local:Field -like "*ValidHours") { $local:Value = @($local:Value | Sort-Object -Unique) }
+            if ($local:Field -eq "SessionConnectionPolicyRef" -and $local:Value -eq "") { $local:Value = $null }
+            $local:Properties[$local:Field] = $local:Value
+        }
+        if ($local:Container -eq "HourlyRestrictionProperties")
+        {
+            foreach ($local:Mask in "MonHourly", "TueHourly", "WedHourly", "ThuHourly", "FriHourly", "SatHourly", "SunHourly")
+            {
+                $local:Properties.Remove($local:Mask)
+            }
+        }
+        if ($Policy -is [System.Collections.IDictionary]) { $Policy[$local:Container] = $local:Properties }
+        else { $Policy | Add-Member -MemberType NoteProperty -Name $local:Container -Value $local:Properties -Force }
+    }
+    if ($BoundParameters.ContainsKey("ExpirationDate"))
+    {
+        $local:Expiration = $null
+        if ($null -ne $BoundParameters["ExpirationDate"]) { $local:Expiration = $BoundParameters["ExpirationDate"].ToString("o") }
+        if ($Policy -is [System.Collections.IDictionary]) { $Policy["ExpirationDate"] = $local:Expiration }
+        else { $Policy | Add-Member -MemberType NoteProperty -Name ExpirationDate -Value $local:Expiration -Force }
+    }
+}
+
 # Helper
 function Resolve-SafeguardPolicyAssetId
 {
@@ -1599,6 +1742,62 @@ A single approver set is created with all specified users and groups.
 An object containing the access policy to create. Use this for advanced configuration
 (multiple approver sets, session properties, hourly restrictions, etc.).
 
+.PARAMETER ApproverSets
+Replaces the complete approval set list and enables approval. Each descriptor contains
+RequiredApprovers (integer >= 1) and ApproverUsers and/or ApproverGroups (IDs, names,
+or objects accepted by the corresponding getters). Groups remain group references and
+can satisfy a quorum greater than the number of directly listed principals.
+Cannot be combined with legacy ApproverUsers or ApproverGroups.
+
+.PARAMETER SessionModuleConnectionId
+The v4 SessionProperties connection ID. Explicit null clears it. To find a
+connection, list enabled connection policies for a trusted SPS cluster using
+`Invoke-SafeguardMethod Core GET "Cluster/SessionModules/ConnectionPolicies"`
+and use its SessionModuleConnectionId.
+
+.PARAMETER SessionConnectionPolicyRef
+The v4 SessionProperties connection policy reference. Explicit empty string clears it
+to null. Use the Id from an enabled connection policy on a trusted SPS cluster. The
+API may save invalid choices with InvalidConnectionPolicy=true.
+
+.PARAMETER RdpShowWallpaper
+The v4 wallpaper setting included with the policy's session settings and forwarded as
+SessionRdpShowWallpaper on RDP access requests for session handling. Explicit false
+disables it. The appliance may normalize this setting for application sessions.
+Older recording, clipboard, command-detection, SFTP/SCP, and X11 fields are not v4
+convenience controls.
+
+.PARAMETER ExpirationDate
+Absolute expiration as an offset-aware ISO 8601 timestamp. Null clears expiration;
+omission leaves the API default. This is not a checkout or escalation duration.
+
+.PARAMETER EnableHourlyRestrictions
+Enables or disables weekly restrictions. Hours alone do not enable restrictions.
+Enabled restrictions with no allowed hours do not grant unrestricted access.
+
+.PARAMETER MondayValidHours
+Integer hours 0-23 in appliance time semantics. Duplicates are set membership.
+Empty arrays clear a day; null lists and fractional hours are rejected. No timezone
+conversion is performed. Omitted days are empty and restrictions default to disabled.
+
+.PARAMETER TuesdayValidHours
+Tuesday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER WednesdayValidHours
+Wednesday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER ThursdayValidHours
+Thursday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER FridayValidHours
+Friday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER SaturdayValidHours
+Saturday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER SundayValidHours
+Sunday allowed hours; same rules as MondayValidHours.
+
 .INPUTS
 None.
 
@@ -1625,6 +1824,35 @@ Add-SafeguardAccessPolicy -Entitlement "Lab Admin" -Name "App Access" -AccessReq
 
 .EXAMPLE
 Add-SafeguardAccessPolicy -AccessPolicyObject $policyObj
+
+.EXAMPLE
+$sets = @(
+    @{ RequiredApprovers = 2; ApproverGroups = @("Operations Approvers") }
+    @{ RequiredApprovers = 1; ApproverUsers = @("local\security-reviewer") }
+)
+Add-SafeguardAccessPolicy 5 "Multi-stage approval" Password -ApproverSets $sets `
+    -ExpirationDate ([DateTimeOffset]"2027-01-31T18:00:00-07:00") `
+    -EnableHourlyRestrictions $true -MondayValidHours @(8,9,10) -FridayValidHours @(0,23)
+
+Creates two approval stages. The group-backed quorum can be satisfied by multiple
+members of the group; allowed hours use appliance time.
+
+.EXAMPLE
+$trustedSessionModules = @(Get-SafeguardSessionCluster | Where-Object Trusted | Select-Object -ExpandProperty Id)
+$connectionPolicy = Invoke-SafeguardMethod Core GET "Cluster/SessionModules/ConnectionPolicies" |
+    Where-Object {
+        $_.SessionModuleConnectionId -in $trustedSessionModules -and $_.Protocol -eq "Rdp" -and
+        -not $_.IsPolicyDisabled -and $_.PolicyCapabilities -contains "CredentialInjection" -and
+        $_.PolicyCapabilities -contains "SppInitiated"
+    } | Select-Object -First 1
+if (-not $connectionPolicy) { throw "No enabled SPP-initiated RDP connection policy was found on a trusted SPS cluster." }
+
+Add-SafeguardAccessPolicy -Entitlement "Lab Administrator" -Name "RDP with SPS" -AccessRequestType RDP `
+    -ScopeAssets "server01" -SessionAccessAccountType LinkedAccount `
+    -SessionModuleConnectionId $connectionPolicy.SessionModuleConnectionId `
+    -SessionConnectionPolicyRef $connectionPolicy.Id -RdpShowWallpaper $true
+
+The connection policy Id and session module ID come from the same enabled SPS policy.
 #>
 function Add-SafeguardAccessPolicy
 {
@@ -1701,6 +1929,39 @@ function Add-SafeguardAccessPolicy
         [object[]]$ApproverUsers,
         [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
         [object[]]$ApproverGroups,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [object[]]$ApproverSets,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [Nullable[int]]$SessionModuleConnectionId,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [string]$SessionConnectionPolicyRef,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [bool]$RdpShowWallpaper,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [Nullable[DateTimeOffset]]$ExpirationDate,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [bool]$EnableHourlyRestrictions,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$MondayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$TuesdayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$WednesdayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$ThursdayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$FridayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$SaturdayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$SundayValidHours,
         [Parameter(ParameterSetName="Object",Mandatory=$true,ValueFromPipeline=$true)]
         [object]$AccessPolicyObject
     )
@@ -1719,6 +1980,11 @@ function Add-SafeguardAccessPolicy
         }
         else
         {
+            if ($PSBoundParameters.ContainsKey("ApproverSets") -and
+                ($PSBoundParameters.ContainsKey("ApproverUsers") -or $PSBoundParameters.ContainsKey("ApproverGroups")))
+            {
+                throw "ApproverSets cannot be combined with ApproverUsers or ApproverGroups."
+            }
             Import-Module -Name "$PSScriptRoot\entitlements.psm1" -Scope Local
             $local:EntitlementId = Resolve-SafeguardEntitlementId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $Entitlement
 
@@ -1829,6 +2095,12 @@ function Add-SafeguardAccessPolicy
                 # Default to automatic approval when no approvers are specified
                 $AccessPolicyObject.ApproverProperties = @{ RequireApproval = $false }
             }
+            if ($PSBoundParameters.ContainsKey("ApproverSets"))
+            {
+                $AccessPolicyObject.ApproverSets = @(Resolve-SafeguardAccessPolicyApproverSets -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -ApproverSets $ApproverSets)
+                $AccessPolicyObject.ApproverProperties.RequireApproval = $true
+            }
+            Set-SafeguardAccessPolicyAuthoringInput -Policy $AccessPolicyObject -BoundParameters $PSBoundParameters
         }
 
         Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core POST AccessPolicies -Body $AccessPolicyObject
@@ -2031,6 +2303,64 @@ Switch to disable approval requirement (automatic approval). Removes existing ap
 .PARAMETER AccessPolicyObject
 An object containing the existing access policy with desired properties set.
 
+.PARAMETER ApproverSets
+Replaces all approval sets and enables approval, preserving other ApproverProperties
+including escalation. Descriptors contain RequiredApprovers (integer >= 1) and
+ApproverUsers and/or ApproverGroups accepted by the user/group getters. Groups are not
+expanded and may satisfy a quorum greater than the directly listed principal count.
+Cannot be combined with legacy approvers or active NoApproval. Omission preserves sets.
+
+.PARAMETER SessionModuleConnectionId
+Updates only this v4 SessionProperties leaf. Null clears it; omission preserves it.
+The other connection value need not be supplied if it is already stored. To find a
+connection, list policies with `Invoke-SafeguardMethod Core GET
+"Cluster/SessionModules/ConnectionPolicies"` and choose an enabled policy on a trusted
+SPS cluster with the required protocol and capabilities.
+
+.PARAMETER SessionConnectionPolicyRef
+Updates only this v4 connection reference. Empty string clears it to null; omission
+preserves it. Use the Id from an enabled policy on a trusted SPS cluster. Invalid
+references may be saved with InvalidConnectionPolicy=true.
+
+.PARAMETER RdpShowWallpaper
+Updates only the v4 wallpaper leaf; false disables it. Other session and RDP application
+settings are retained. Unlike Set-SafeguardAccessPolicySessionProperty, these inputs do
+not replace SessionProperties. SPP forwards the value as SessionRdpShowWallpaper on RDP
+access requests for session handling. The appliance may normalize it for application
+sessions. Older recording, clipboard, command-detection, SFTP/SCP, and X11 fields are
+not v4 controls.
+
+.PARAMETER ExpirationDate
+Absolute offset-aware expiration serialized as ISO 8601. Null clears it; omission
+preserves it. Does not set computed IsExpired or change checkout/escalation durations.
+
+.PARAMETER EnableHourlyRestrictions
+Updates only the enable flag. Disabling retains schedules; supplying hours does not
+enable restrictions. Enabled restrictions without allowed hours are not unrestricted.
+
+.PARAMETER MondayValidHours
+Replaces only Monday's integer hours 0-23, with duplicates treated as set membership.
+Empty arrays clear the day; null lists and fractional hours are rejected. Omitted days
+are preserved. Uses appliance time interpretation without timezone conversion.
+
+.PARAMETER TuesdayValidHours
+Tuesday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER WednesdayValidHours
+Wednesday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER ThursdayValidHours
+Thursday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER FridayValidHours
+Friday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER SaturdayValidHours
+Saturday allowed hours; same rules as MondayValidHours.
+
+.PARAMETER SundayValidHours
+Sunday allowed hours; same rules as MondayValidHours.
+
 .INPUTS
 None.
 
@@ -2054,6 +2384,29 @@ Edit-SafeguardAccessPolicy -PolicyToEdit "SSH Access" -NoApproval
 
 .EXAMPLE
 $obj = Get-SafeguardAccessPolicy "SSH Access"; $obj.Description = "New desc"; Edit-SafeguardAccessPolicy -AccessPolicyObject $obj
+
+.EXAMPLE
+Edit-SafeguardAccessPolicy 123 -RdpShowWallpaper $false -SessionConnectionPolicyRef "" `
+    -SessionModuleConnectionId $null -ExpirationDate $null -MondayValidHours @() `
+    -EnableHourlyRestrictions $false
+
+Clear the specified leaves while retaining other session settings and six day schedules.
+
+.EXAMPLE
+Edit-SafeguardAccessPolicy 123 -ApproverSets @(
+    @{ RequiredApprovers = 2; ApproverGroups = @("Operations Approvers") }
+    @{ RequiredApprovers = 1; ApproverUsers = @("local\security-reviewer") }
+)
+
+Replace all approval sets without replacing escalation settings.
+
+.EXAMPLE
+Edit-SafeguardAccessPolicy 123 -EnableHourlyRestrictions $true `
+    -MondayValidHours @(9..16) -TuesdayValidHours @(9..16) `
+    -WednesdayValidHours @(9..16) -ThursdayValidHours @(9..16) -FridayValidHours @(9..16)
+
+Allow requests during hour slots 9-16 on weekdays, using appliance time. Omitted days
+retain their existing schedules.
 #>
 function Edit-SafeguardAccessPolicy
 {
@@ -2133,6 +2486,39 @@ function Edit-SafeguardAccessPolicy
         [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
         [object[]]$ApproverGroups,
         [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [object[]]$ApproverSets,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [Nullable[int]]$SessionModuleConnectionId,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [string]$SessionConnectionPolicyRef,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [bool]$RdpShowWallpaper,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [Nullable[DateTimeOffset]]$ExpirationDate,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [bool]$EnableHourlyRestrictions,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$MondayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$TuesdayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$WednesdayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$ThursdayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$FridayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$SaturdayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [SafeguardPolicyHoursAttribute()]
+        [int[]]$SundayValidHours,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
         [switch]$NoApproval,
         [Parameter(ParameterSetName="Object",Mandatory=$true,ValueFromPipeline=$true)]
         [object]$AccessPolicyObject
@@ -2150,6 +2536,11 @@ function Edit-SafeguardAccessPolicy
 
         if ($PsCmdlet.ParameterSetName -eq "Attributes")
         {
+            if ($PSBoundParameters.ContainsKey("ApproverSets") -and
+                ($PSBoundParameters.ContainsKey("ApproverUsers") -or $PSBoundParameters.ContainsKey("ApproverGroups") -or $NoApproval))
+            {
+                throw "ApproverSets cannot be combined with ApproverUsers, ApproverGroups, or active NoApproval."
+            }
             $local:ResolveParams = @{}
             if ($PSBoundParameters.ContainsKey("EntitlementToEdit"))
             {
@@ -2268,6 +2659,13 @@ function Edit-SafeguardAccessPolicy
                 $AccessPolicyObject.ApproverProperties = @{ RequireApproval = $false }
                 $AccessPolicyObject.ApproverSets = @()
             }
+            if ($PSBoundParameters.ContainsKey("ApproverSets"))
+            {
+                $AccessPolicyObject.ApproverSets = @(Resolve-SafeguardAccessPolicyApproverSets -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -ApproverSets $ApproverSets)
+                if (-not $AccessPolicyObject.ApproverProperties) { $AccessPolicyObject.ApproverProperties = @{} }
+                $AccessPolicyObject.ApproverProperties.RequireApproval = $true
+            }
+            Set-SafeguardAccessPolicyAuthoringInput -Policy $AccessPolicyObject -BoundParameters $PSBoundParameters
         }
 
         Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core PUT "AccessPolicies/$($AccessPolicyObject.Id)" -Body $AccessPolicyObject

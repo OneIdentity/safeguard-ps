@@ -297,7 +297,23 @@ Register-SgPsTestCleanup -Description "Delete test user" -Action {
   enabled Active Directory directory asset and skip if none exists.
 - **PolicySessionProperties** — Connection-field persistence coverage uses an existing,
   enabled SPP-initiated RDP connection policy and skips if none exists. The remaining tests
-  run without SPS credentials. No remote session is launched and no SPS configuration is changed.
+  run without SPS credentials. Set `SGPS_POLICY_SESSION_TARGET` to an authorized provisioned
+  SSH target name/address and `SGPS_POLICY_SESSION_ACCOUNT` to its managed login account
+  to exercise a real SSH command through an enabled SPP-initiated connection with credential
+  injection. This opt-in test requires Python with `paramiko`; optionally set
+  `SGPS_POLICY_SESSION_PYTHON` to an isolated environment's Python executable. The test
+  creates its own policy and closes its request. Ticket-bearing connection data travels
+  over stdin, not process arguments. The client authenticates the SPP ticket with SSH `none`
+  authentication (offering a password makes SPS drop the session) and accepts lab host keys
+  without persisting them. Do not use this test client for production connections. It
+  disables password change after check-in, so it does not modify the target account or SPS
+  configuration. Without these
+  fixtures, session launch is a validation gap. Wallpaper coverage verifies that access
+  requests carry the policy's `SessionRdpShowWallpaper` value for SPS; RDP client rendering
+  is not tested.
+- **Policies** — Advanced authoring coverage uses disposable identities and policies for
+  independent approval sets, a two-person group-backed quorum, expiration and allowed-hour
+  request behavior, invalid input rejection, and policy copy. It does not change appliance time.
 - **User Groups (directory sync options)** — The directory-group tests for `-LinkDirectoryAccounts`,
   `-PrimaryAuthenticationProvider`, and `-ResetPrimaryAuthenticationProvider` need an existing directory
   identity provider and a directory group that is not already a Safeguard user group. Set
