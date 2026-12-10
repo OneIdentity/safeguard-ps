@@ -445,6 +445,14 @@ same suite set; the current disruptive suites are also optional.
   optionally `SGPS_USERGROUP_DOMAIN`. Use a group whose members are not existing Safeguard users; users
   synchronized during the run are removed in cleanup. The suite creates and removes its own External
   Federation provider as the alternate primary provider. These tests skip when the variables are unset.
+- **AssetAccounts (API-key application accounts)** — Classification on a supporting platform needs an
+  asset whose platform reports `PasswordFeatureProperties.SupportsApiKeyApplicationAccounts`. When no
+  such platform can be created (built-in support is currently Starling Connect only), set
+  `SGPS_APIKEY_ASSET` (asset name or ID) to an existing supporting asset. The suite creates and removes
+  its own application accounts on it without changing the asset. Optionally set
+  `SGPS_APIKEY_ORDINARY_ACCOUNT` to a remote user that is not yet an account on the asset, plus
+  `SGPS_APIKEY_ORDINARY_DOMAIN` if the directory requires a domain, to also verify an ordinary account.
+  These tests skip when the variables are unset.
 
 Run `pwsh -NoProfile -File .\test\Test-SslCertificateAssignmentShape.ps1` for local,
 non-network regression checks of zero, singleton, and multiple assignment collections.
