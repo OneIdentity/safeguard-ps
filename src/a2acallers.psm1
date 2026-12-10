@@ -54,13 +54,14 @@ function Invoke-SafeguardA2aMethodWithCertificate
             "Content-type" = "application/json"
         }
 
+    # Log only the fixed headers, before attaching credentials.
+    Write-Verbose "---Request---"
+    Write-Verbose "Headers=$(ConvertTo-Json -InputObject $Headers)"
+
     if ($Authorization)
     {
         $local:Headers["Authorization"] = $Authorization
     }
-
-    Write-Verbose "---Request---"
-    Write-Verbose "Headers=$(ConvertTo-Json -InputObject $Headers)"
 
     $Service = $Service.ToLower()
 
@@ -69,7 +70,7 @@ function Invoke-SafeguardA2aMethodWithCertificate
     {
         $local:BodyInternal = (ConvertTo-Json -InputObject $Body)
         Write-Verbose "---Request Body---"
-        Write-Verbose "$($local:BodyInternal)"
+        Write-Verbose "[omitted]"
     }
 
     if ($PSCmdlet.ParameterSetName -eq "File")
@@ -133,8 +134,14 @@ function Invoke-SafeguardA2aMethodWithCertificate
         Write-Warning "the low-level HTTPS client requires that the Issuing CA be in your 'Intermediate Certificate Authorities'"
         Write-Warning "store, otherwise Windows doesn't think you have a matching certificate to send in the initial client"
         Write-Warning "connection. This occurs even if you pass in a PFX file specifying exactly which certificate to use."
+        if ($_.Exception.Response)
+        {
+            Write-Verbose "---Response Status---"
+            Write-Verbose "$([int]$_.Exception.Response.StatusCode)"
+        }
         Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-        Out-SafeguardExceptionIfPossible $_
+        # Response bodies and exception details can echo credentials; preserve the thrown error without logging them.
+        Out-SafeguardExceptionIfPossible $_ -Verbose:$false
     }
     finally
     {

@@ -41,6 +41,20 @@ lifecycle with structured reporting.
     -ReportPath results.json
 ```
 
+## A2A Diagnostic Offline Tests
+
+Run the synthetic request-capture tests with PowerShell 7 and Pester 5 or later:
+
+```powershell
+Invoke-Pester -Path .\test\Unit\a2a-diagnostics.Tests.ps1
+```
+
+HTTP calls are stubbed; no appliance or real credentials are used. The tests cover
+File and password retrieval, password updates, and HTTP and transport failures.
+They verify that verbose diagnostics omit authorization values, request bodies,
+and echoed secrets while preserving request data, certificate selection, error
+propagation, and File output as a single byte array.
+
 ## SPS Welcome Wizard Serialization Tests
 
 The welcome wizard request-capture tests run without an appliance using Pester 5
