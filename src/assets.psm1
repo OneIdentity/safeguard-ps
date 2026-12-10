@@ -2188,6 +2188,7 @@ An integer containing the asset partition ID to create the new asset account in.
 
 .PARAMETER ParentAsset
 An integer containing the ID of the asset to get accounts from or a string containing the name.
+Required (position 0) when creating from attributes; optional and named-only with -AccountObject.
 
 .PARAMETER NewAccountName
 A string containing the name for the account.
@@ -2201,6 +2202,44 @@ A string containing the domain name for the account.
 .PARAMETER DistinguishedName
 A string containing the distinguished name for the account.
 
+.PARAMETER IsApplicationAccount
+A boolean that classifies the new account as an application account for API key
+credential management.  Only sent when specified.  This classifies an existing
+application or identity on the target platform so Safeguard can manage its API
+keys; it does not create the remote application or identity.  The classification
+can only be set at creation time; it cannot be changed later with
+Edit-SafeguardAssetAccount.  The asset's platform governs whether it applies:
+platforms whose PasswordFeatureProperties.SupportsApiKeyApplicationAccounts is
+false store the account with IsApplicationAccount false.  Platforms that support
+API keys do not necessarily require this classification.
+
+.PARAMETER AccountNamespace
+A string containing the platform-specific namespace of the account.  Only sent
+when specified.  Its meaning depends on the platform, for example the namespace
+of the secret for Kubernetes Secrets, or the remote asset name for Safeguard for
+Privileged Passwords Accounts.  Some platforms require it, some supply a default,
+and others ignore it; the API reports platform-specific validation errors.
+
+.PARAMETER AccountObject
+An object containing the complete asset account to create, in the shape accepted
+by the AssetAccounts POST API (Name, Description, DomainName, DistinguishedName,
+AccountNamespace, IsApplicationAccount, PasswordProfile, SshKeyProfile,
+RequestProperties, and other writable properties).  The object's writable
+properties are submitted as supplied; its Asset property is normalized to the
+resolved parent asset Id.  The caller's object is not modified.
+
+Properties that the API returns but does not accept on creation are omitted
+from the request: read-only properties (Id, AltLoginName, CreatedDate,
+CreatedByUserId, CreatedByUserDisplayName, Disabled, IsServiceAccount, HasPassword,
+HasSshKey, HasTotpAuthenticator, HasApiKeys, HasFile, DirectoryProperties) and
+relationships managed through their own endpoints (ManagedBy, Tags).  This
+allows an object returned by Get-SafeguardAssetAccount to be used as a template.
+
+The parent asset is taken from -ParentAsset and/or the object's Asset property
+(Asset.Id, else Asset.Name, else Asset.NetworkAddress).  At least one must be
+supplied; if both are supplied they must resolve to the same asset, otherwise
+an error is thrown before anything is created.
+
 .INPUTS
 None.
 
@@ -2212,10 +2251,27 @@ New-SafeguardAssetAccount -AccessToken $token -Appliance 10.5.32.54 -Insecure wi
 
 .EXAMPLE
 New-SafeguardAssetAccount linux.server.corp oracle -Description "Oracle database service account"
+
+.EXAMPLE
+New-SafeguardAssetAccount k8s.corp app-secret -AccountNamespace "payments"
+
+.EXAMPLE
+New-SafeguardAssetAccount cloud.tenant.corp billing-app -IsApplicationAccount $true
+
+.EXAMPLE
+$template = Get-SafeguardAssetAccount linux.server.corp oracle
+$template.Name = "oracle2"
+New-SafeguardAssetAccount -AccountObject $template
+
+.EXAMPLE
+New-SafeguardAssetAccount -ParentAsset linux.server.corp -AccountObject @{
+    Name = "svc-backup"; PasswordProfile = @{ Id = 5 };
+    RequestProperties = @{ AllowPasswordRequest = $true; AllowSessionRequest = $false }
+}
 #>
 function New-SafeguardAssetAccount
 {
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName="Attributes")]
     Param(
         [Parameter(Mandatory=$false)]
         [string]$Appliance,
@@ -2227,20 +2283,111 @@ function New-SafeguardAssetAccount
         [object]$AssetPartition,
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
-        [Parameter(Mandatory=$true,Position=0)]
+        [Parameter(ParameterSetName="Attributes",Mandatory=$true,Position=0)]
+        [Parameter(ParameterSetName="Object",Mandatory=$false)]
         [object]$ParentAsset,
-        [Parameter(Mandatory=$true,Position=1)]
+        [Parameter(ParameterSetName="Attributes",Mandatory=$true,Position=1)]
         [string]$NewAccountName,
-        [Parameter(Mandatory=$false)]
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
         [string]$Description,
-        [Parameter(Mandatory=$false)]
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
         [string]$DomainName,
-        [Parameter(Mandatory=$false)]
-        [string]$DistinguishedName
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [string]$DistinguishedName,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [bool]$IsApplicationAccount,
+        [Parameter(ParameterSetName="Attributes",Mandatory=$false)]
+        [string]$AccountNamespace,
+        [Parameter(ParameterSetName="Object",Mandatory=$true)]
+        [object]$AccountObject
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    if ($PSCmdlet.ParameterSetName -eq "Object")
+    {
+        if (-not $AccountObject)
+        {
+            throw "AccountObject must not be null"
+        }
+
+        # Shallow copy so the caller's object is never mutated
+        $local:Body = [ordered]@{}
+        if ($AccountObject -is [System.Collections.IDictionary])
+        {
+            foreach ($local:Key in $AccountObject.Keys) { $local:Body[[string]$local:Key] = $AccountObject[$local:Key] }
+        }
+        else
+        {
+            foreach ($local:Prop in $AccountObject.PSObject.Properties) { $local:Body[$local:Prop.Name] = $local:Prop.Value }
+        }
+
+        $local:ObjectAssetRef = $null
+        $local:ObjectAsset = $local:Body["Asset"]
+        if ($local:ObjectAsset)
+        {
+            if ($local:ObjectAsset -is [System.Collections.IDictionary])
+            {
+                $local:ObjAssetId = $local:ObjectAsset["Id"]
+                $local:ObjAssetName = $local:ObjectAsset["Name"]
+                $local:ObjAssetAddress = $local:ObjectAsset["NetworkAddress"]
+            }
+            else
+            {
+                $local:ObjAssetId = $local:ObjectAsset.Id
+                $local:ObjAssetName = $local:ObjectAsset.Name
+                $local:ObjAssetAddress = $local:ObjectAsset.NetworkAddress
+            }
+            if ($local:ObjAssetId -as [int]) { $local:ObjectAssetRef = [int]$local:ObjAssetId }
+            elseif ($local:ObjAssetName) { $local:ObjectAssetRef = [string]$local:ObjAssetName }
+            elseif ($local:ObjAssetAddress) { $local:ObjectAssetRef = [string]$local:ObjAssetAddress }
+        }
+
+        if (-not $PSBoundParameters.ContainsKey("ParentAsset") -and $null -eq $local:ObjectAssetRef)
+        {
+            throw "A parent asset is required: specify -ParentAsset or set Asset.Id, Asset.Name, or Asset.NetworkAddress on the AccountObject"
+        }
+
+        $local:AssetObj = $null
+        if ($PSBoundParameters.ContainsKey("ParentAsset"))
+        {
+            $local:AssetObj = (Resolve-SafeguardAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                                  -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -Asset $ParentAsset)
+        }
+        if ($null -ne $local:ObjectAssetRef)
+        {
+            $local:ObjectAssetObj = (Resolve-SafeguardAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                                        -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -Asset $local:ObjectAssetRef)
+            if ($local:AssetObj -and $local:AssetObj.Id -ne $local:ObjectAssetObj.Id)
+            {
+                throw "ParentAsset (Id=$($local:AssetObj.Id)) does not match the AccountObject Asset (Id=$($local:ObjectAssetObj.Id))"
+            }
+            $local:AssetObj = $local:ObjectAssetObj
+        }
+
+        $local:Body["Asset"] = @{ "Id" = $local:AssetObj.Id }
+
+        # Read-only per the AssetAccount API schema, or managed through separate endpoints (ManagedBy, Tags),
+        # so GET output can be used as a template without submitting response-only data.
+        $local:Omitted = @()
+        foreach ($local:Field in @("Id", "AltLoginName", "CreatedDate", "CreatedByUserId", "CreatedByUserDisplayName",
+                                   "Disabled", "IsServiceAccount", "Tags", "ManagedBy", "HasPassword", "HasSshKey",
+                                   "HasTotpAuthenticator", "HasApiKeys", "HasFile", "DirectoryProperties"))
+        {
+            if ($local:Body.Contains($local:Field))
+            {
+                $local:Body.Remove($local:Field)
+                $local:Omitted += $local:Field
+            }
+        }
+        if ($local:Omitted.Count -gt 0)
+        {
+            Write-Verbose "Omitting response-only AccountObject properties: $($local:Omitted -join ', ')"
+        }
+
+        return (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core POST "AssetAccounts" -Body $local:Body)
+    }
 
     $local:AssetObj = (Resolve-SafeguardAsset -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
                           -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -Asset $ParentAsset)
@@ -2253,6 +2400,8 @@ function New-SafeguardAssetAccount
     if ($PSBoundParameters.ContainsKey("Description")) { $local:Body.Description = $Description }
     if ($PSBoundParameters.ContainsKey("DomainName")) { $local:Body.DomainName = $DomainName }
     if ($PSBoundParameters.ContainsKey("DistinguishedName")) { $local:Body.DistinguishedName = $DistinguishedName }
+    if ($PSBoundParameters.ContainsKey("IsApplicationAccount")) { $local:Body.IsApplicationAccount = $IsApplicationAccount }
+    if ($PSBoundParameters.ContainsKey("AccountNamespace")) { $local:Body.AccountNamespace = $AccountNamespace }
 
     if ($local:AssetObj.IsDirectory -and $local:AssetObj.DirectoryAssetProperties.Domains[0])
     {

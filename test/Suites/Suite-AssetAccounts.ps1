@@ -104,6 +104,45 @@
                 -ServiceAccountCredentialType "None" -NoSshHostKeyDiscovery))
         }
 
+        # Creation fixtures for application-account classification, namespaces, and object creation.
+        # Kubernetes Secrets (569) and SPP Accounts (571) are built-in platforms that use AccountNamespace;
+        # the API exposes no capability flag for namespace usage.
+        $createAccountNames = @("AppClass", "OrdClass", "NsK8s", "NsK8sDefault", "NsSpp", "NsSppMissing",
+            "ObjParent", "ObjByName", "ObjFull", "ObjTemplate", "ObjMismatch", "ObjNoParent", "Positional", "AppSupported", "OrdSupported") |
+            ForEach-Object { "${prefix}_C_$_" }
+        $Context.SuiteData["CreateAccountNames"] = $createAccountNames
+        foreach ($name in $createAccountNames) { Remove-SgPsStaleTestObject -Collection "AssetAccounts" -Name $name }
+        foreach ($suffix in @("Other", "K8s", "SppAccts", "AppSupported")) {
+            Remove-SgPsStaleTestObject -Collection "Assets" -Name "${prefix}_C_Asset$suffix"
+        }
+        $Context.SuiteData["CreateAssets"] = [System.Collections.Generic.List[object]]::new()
+        Register-SgPsTestCleanup -Description "Delete account-creation fixture assets" -Action {
+            param($Ctx)
+            foreach ($item in $Ctx.SuiteData["CreateAssets"]) { try { Remove-SafeguardAsset -Insecure $item.Id | Out-Null } catch {} }
+        }
+        foreach ($fixture in @(@{ Suffix = "Other"; Platform = 500 }, @{ Suffix = "K8s"; Platform = 569 }, @{ Suffix = "SppAccts"; Platform = 571 })) {
+            $created = New-SafeguardAsset -Insecure -DisplayName "${prefix}_C_Asset$($fixture.Suffix)" `
+                -Platform $fixture.Platform -NetworkAddress "$($prefix.ToLowerInvariant())-c-$($fixture.Suffix.ToLowerInvariant()).test" `
+                -ServiceAccountCredentialType "None" -NoSshHostKeyDiscovery
+            $Context.SuiteData["CreateAssets"].Add($created)
+            $Context.SuiteData["CreateAsset$($fixture.Suffix)"] = $created
+        }
+        Remove-SgPsStaleTestObject -Collection "AssetPartitions/-1/PasswordProfiles" -Name "${prefix}_C_Profile"
+        # A non-default profile proves the object's PasswordProfile is honored rather than defaulted
+        $defaultProfileId = (Get-SafeguardAssetPartition -Insecure -1).DefaultProfileId
+        $pwProfile = Copy-SafeguardPasswordProfile -Insecure -AssetPartitionId -1 -ProfileToCopy $defaultProfileId -CopyName "${prefix}_C_Profile"
+        $Context.SuiteData["CreateProfileId"] = $pwProfile.Id
+        Register-SgPsTestCleanup -Description "Delete account-creation password profile" -Action {
+            param($Ctx)
+            try { Remove-SafeguardPasswordProfile -Insecure -AssetPartitionId -1 $Ctx.SuiteData["CreateProfileId"] | Out-Null } catch {}
+        }
+        # Registered after the assets so LIFO cleanup removes accounts first
+        $Context.SuiteData["CreatedAccountIds"] = [System.Collections.Generic.List[object]]::new()
+        Register-SgPsTestCleanup -Description "Delete account-creation test accounts" -Action {
+            param($Ctx)
+            foreach ($id in $Ctx.SuiteData["CreatedAccountIds"]) { try { Remove-SafeguardAssetAccount -Insecure -AccountToDelete $id | Out-Null } catch {} }
+        }
+
         $Context.SuiteData["OwnerPagingGroups"] = [System.Collections.Generic.List[object]]::new()
         Register-SgPsTestCleanup -Description "Delete ownership paging groups" -Action {
             param($Ctx)
@@ -634,6 +673,181 @@
             $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
             ($readback | Select-Object -Property $unrelatedProperties |
                 ConvertTo-Json -Depth 100 -Compress) -ceq $unrelatedBefore
+        }
+        # --- Account creation: application classification, namespaces, and complete object creation ---
+        $prefix = $Context.TestPrefix
+        $otherAsset = $Context.SuiteData["CreateAssetOther"]
+        $k8sAsset = $Context.SuiteData["CreateAssetK8s"]
+        $sppAsset = $Context.SuiteData["CreateAssetSppAccts"]
+        $createdIds = $Context.SuiteData["CreatedAccountIds"]
+        $countAccountsNamed = {
+            param($Name)
+            $found = Invoke-SafeguardMethod -Insecure Core GET AssetAccounts -Parameters @{ filter = "Name eq '$Name'"; fields = "Id" }
+            @($found | Where-Object { $null -ne $_.Id }).Count
+        }
+        $newTracked = {
+            param([hashtable]$Splat)
+            $created = New-SafeguardAssetAccount -Insecure @Splat
+            if ($created.Id) { $createdIds.Add($created.Id) }
+            $created
+        }
+
+        Test-SgPsAssert "New-SafeguardAssetAccount keeps attribute positions and defaults to the attribute set" {
+            $cmd = Get-Command New-SafeguardAssetAccount
+            $attr = $cmd.ParameterSets | Where-Object Name -eq "Attributes"
+            $parent = $attr.Parameters | Where-Object Name -eq "ParentAsset"
+            $acctName = $attr.Parameters | Where-Object Name -eq "NewAccountName"
+            $obj = ($cmd.ParameterSets | Where-Object Name -eq "Object").Parameters
+            $cmd.DefaultParameterSet -eq "Attributes" -and $parent.Position -eq 0 -and $parent.IsMandatory -and
+                $acctName.Position -eq 1 -and $acctName.IsMandatory -and
+                ($obj | Where-Object Name -eq "AccountObject").IsMandatory -and
+                -not ($obj | Where-Object Name -eq "ParentAsset").IsMandatory
+        }
+
+        Test-SgPsAssert "Edit-SafeguardAssetAccount does not expose IsApplicationAccount" {
+            -not (Get-Command Edit-SafeguardAssetAccount).Parameters.ContainsKey("IsApplicationAccount")
+        }
+
+        Test-SgPsAssert "Fixture platforms do not report API-key application account support" {
+            $other = Invoke-SafeguardMethod -Insecure Core GET "Platforms/$($otherAsset.PlatformId)"
+            $k8s = Invoke-SafeguardMethod -Insecure Core GET "Platforms/$($k8sAsset.PlatformId)"
+            $other.PasswordFeatureProperties.SupportsApiKeyApplicationAccounts -eq $false -and
+                $k8s.PasswordFeatureProperties.SupportsApiKeyApplicationAccounts -eq $false
+        }
+
+        Test-SgPsAssert "IsApplicationAccount true is normalized to false on a platform without the capability" {
+            $created = & $newTracked @{ ParentAsset = $otherAsset.Id; NewAccountName = "${prefix}_C_AppClass"; IsApplicationAccount = $true }
+            $readback = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+            $readback.Asset.Id -eq $otherAsset.Id -and $readback.IsApplicationAccount -eq $false
+        }
+
+        Test-SgPsAssert "IsApplicationAccount false creates an ordinary account" {
+            $created = & $newTracked @{ ParentAsset = $otherAsset.Id; NewAccountName = "${prefix}_C_OrdClass"; IsApplicationAccount = $false }
+            $readback = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+            $readback.Name -eq "${prefix}_C_OrdClass" -and $readback.IsApplicationAccount -eq $false
+        }
+
+        # Starling Connect platforms need a connector registration, so they are not used as fixtures.
+        $supporting = @(Invoke-SafeguardMethod -Insecure Core GET Platforms -Parameters @{
+            filter = "PasswordFeatureProperties.SupportsApiKeyApplicationAccounts eq true and PlatformFamily ne 'StarlingConnect'" } |
+            Where-Object { $null -ne $_.Id })
+        if ($supporting.Count -eq 0) {
+            Test-SgPsSkip "Application and ordinary accounts on a platform supporting API-key application accounts" `
+                "No non-Starling platform reports PasswordFeatureProperties.SupportsApiKeyApplicationAccounts"
+        }
+        else {
+            Test-SgPsAssert "Application and ordinary accounts on a platform supporting API-key application accounts" {
+                $platform = $supporting[0]
+                $asset = New-SafeguardAsset -Insecure -DisplayName "${prefix}_C_AssetAppSupported" -Platform $platform.Id `
+                    -NetworkAddress "$($prefix.ToLowerInvariant())-c-appsupported.test" -ServiceAccountCredentialType "None" -NoSshHostKeyDiscovery
+                $Context.SuiteData["CreateAssets"].Add($asset)
+                $app = & $newTracked @{ ParentAsset = $asset.Id; NewAccountName = "${prefix}_C_AppSupported"; IsApplicationAccount = $true }
+                $ord = & $newTracked @{ ParentAsset = $asset.Id; NewAccountName = "${prefix}_C_OrdSupported" }
+                (Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($app.Id)").IsApplicationAccount -eq $true -and
+                    (Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($ord.Id)").IsApplicationAccount -eq $false
+            }
+        }
+
+        Test-SgPsAssert "AccountNamespace is stored on a Kubernetes Secrets account" {
+            $created = & $newTracked @{ ParentAsset = $k8sAsset.Id; NewAccountName = "${prefix}_C_NsK8s"; AccountNamespace = "sgps-ns1" }
+            (Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)").AccountNamespace -ceq "sgps-ns1"
+        }
+
+        Test-SgPsAssert "Omitted AccountNamespace uses the API default on Kubernetes Secrets" {
+            $created = & $newTracked @{ ParentAsset = $k8sAsset.Id; NewAccountName = "${prefix}_C_NsK8sDefault" }
+            (Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)").AccountNamespace -ceq "default"
+        }
+
+        Test-SgPsAssert "AccountNamespace is stored as the remote asset on an SPP Accounts account" {
+            $created = & $newTracked @{ ParentAsset = $sppAsset.Name; NewAccountName = "${prefix}_C_NsSpp"; AccountNamespace = "remote-asset-1" }
+            $readback = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+            $readback.Asset.Id -eq $sppAsset.Id -and $readback.AccountNamespace -ceq "remote-asset-1"
+        }
+
+        Test-SgPsAssertThrows "Missing required AccountNamespace surfaces the API validation error" {
+            & $newTracked @{ ParentAsset = $sppAsset.Id; NewAccountName = "${prefix}_C_NsSppMissing" }
+        } -ExpectedMessage "AccountNamespace"
+        Test-SgPsAssert "Failed namespace validation created no account" {
+            (& $countAccountsNamed "${prefix}_C_NsSppMissing") -eq 0
+        }
+
+        Test-SgPsAssert "Positional ordinary creation still works without classification fields" {
+            $created = New-SafeguardAssetAccount -Insecure $Context.SuiteData["AssetName"] "${prefix}_C_Positional" -Description "positional"
+            if ($created.Id) { $createdIds.Add($created.Id) }
+            $readback = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+            $readback.Asset.Id -eq $assetId -and $readback.Description -eq "positional" -and $readback.IsApplicationAccount -eq $false
+        }
+
+        Test-SgPsAssert "AccountObject creation uses -ParentAsset when the object has no Asset" {
+            $object = @{ Name = "${prefix}_C_ObjParent"; Description = "object via parent" }
+            $created = & $newTracked @{ ParentAsset = $otherAsset.Name; AccountObject = $object }
+            $readback = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+            $readback.Asset.Id -eq $otherAsset.Id -and $readback.Description -eq "object via parent" -and -not $object.ContainsKey("Asset")
+        }
+
+        Test-SgPsAssert "AccountObject creation resolves Asset.Name without mutating the caller object" {
+            $object = [PSCustomObject]@{ Name = "${prefix}_C_ObjByName"; Asset = [PSCustomObject]@{ Name = $otherAsset.Name } }
+            $created = & $newTracked @{ AccountObject = $object }
+            $readback = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+            $readback.Asset.Id -eq $otherAsset.Id -and
+                @($object.Asset.PSObject.Properties.Name) -join "," -eq "Name" -and $object.Asset.Name -eq $otherAsset.Name
+        }
+
+        Test-SgPsAssert "AccountObject creation preserves profile, request properties, and namespace" {
+            $object = @{
+                Name = "${prefix}_C_ObjFull"; Description = "full object"; AccountNamespace = "obj-ns"
+                Asset = @{ Id = $k8sAsset.Id }
+                PasswordProfile = @{ Id = $Context.SuiteData["CreateProfileId"] }
+                RequestProperties = @{ AllowPasswordRequest = $false; AllowSessionRequest = $false; AllowSshKeyRequest = $false
+                    AllowApiKeyRequest = $true; AllowFileRequest = $false }
+            }
+            $created = & $newTracked @{ ParentAsset = $k8sAsset.Id; AccountObject = $object }
+            $Context.SuiteData["ObjFullId"] = $created.Id
+            $r = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+            $r.Asset.Id -eq $k8sAsset.Id -and $r.Description -eq "full object" -and $r.AccountNamespace -ceq "obj-ns" -and
+                $r.PasswordProfile.Id -eq $Context.SuiteData["CreateProfileId"] -and
+                $r.RequestProperties.AllowPasswordRequest -eq $false -and $r.RequestProperties.AllowSessionRequest -eq $false -and
+                $r.RequestProperties.AllowSshKeyRequest -eq $false -and $r.RequestProperties.AllowApiKeyRequest -eq $true -and
+                $r.RequestProperties.AllowFileRequest -eq $false
+        }
+
+        Test-SgPsAssert "AccountObject creation accepts a full GET object as a template" {
+            $template = Get-SafeguardAssetAccount -Insecure -AccountToGet $Context.SuiteData["ObjFullId"]
+            $template.Name = "${prefix}_C_ObjTemplate"
+            $templateJson = $template | ConvertTo-Json -Depth 100 -Compress
+            $output = @(New-SafeguardAssetAccount -Insecure -AccountObject $template -Verbose 4>&1)
+            $created = $output | Where-Object { $_ -isnot [System.Management.Automation.VerboseRecord] } | Select-Object -First 1
+            if ($created.Id) { $createdIds.Add($created.Id) }
+            # The request body is the verbose record that follows the request-body marker
+            $messages = @($output | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { $_.Message })
+            $marker = [array]::IndexOf($messages, "---Request Body---")
+            $sent = $messages[$marker + 1] | ConvertFrom-Json
+            $sentNames = @($sent.PSObject.Properties.Name)
+            $responseOnly = @("Id", "CreatedDate", "CreatedByUserId", "CreatedByUserDisplayName", "Disabled",
+                "IsServiceAccount", "Tags", "ManagedBy", "HasPassword", "HasApiKeys", "DirectoryProperties")
+            $r = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+            $marker -ge 0 -and -not ($responseOnly | Where-Object { $sentNames -contains $_ }) -and
+                $sentNames -contains "PasswordProfile" -and $sentNames -contains "RequestProperties" -and
+                $sentNames -contains "AccountNamespace" -and
+                $created.Id -ne $Context.SuiteData["ObjFullId"] -and $r.Name -eq "${prefix}_C_ObjTemplate" -and
+                $r.Asset.Id -eq $k8sAsset.Id -and $r.AccountNamespace -ceq "obj-ns" -and
+                $r.PasswordProfile.Id -eq $Context.SuiteData["CreateProfileId"] -and
+                $r.RequestProperties.AllowPasswordRequest -eq $false -and $r.RequestProperties.AllowApiKeyRequest -eq $true -and
+                ($template | ConvertTo-Json -Depth 100 -Compress) -ceq $templateJson
+        }
+
+        Test-SgPsAssertThrows "AccountObject creation rejects a parent that differs from the object's Asset" {
+            & $newTracked @{ ParentAsset = $assetId; AccountObject = @{ Name = "${prefix}_C_ObjMismatch"; Asset = @{ Id = $otherAsset.Id } } }
+        } -ExpectedMessage "does not match"
+        Test-SgPsAssert "Mismatched parent created no account" {
+            (& $countAccountsNamed "${prefix}_C_ObjMismatch") -eq 0
+        }
+
+        Test-SgPsAssertThrows "AccountObject creation requires a parent asset" {
+            & $newTracked @{ AccountObject = @{ Name = "${prefix}_C_ObjNoParent" } }
+        } -ExpectedMessage "parent asset is required"
+        Test-SgPsAssert "Missing parent created no account" {
+            (& $countAccountsNamed "${prefix}_C_ObjNoParent") -eq 0
         }
     }
 
