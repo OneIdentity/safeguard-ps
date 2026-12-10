@@ -11,7 +11,9 @@ function Resolve-SafeguardEntitlementId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
-        [object]$Entitlement
+        [object]$Entitlement,
+        [Parameter(Mandatory=$false)]
+        [switch]$RequireExactName
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -22,7 +24,25 @@ function Resolve-SafeguardEntitlementId
         $Entitlement = $Entitlement.Id
     }
 
-    if (-not ($Entitlement -as [int]))
+    if (-not ($Entitlement -as [int]) -and $RequireExactName)
+    {
+        # Writes must not fall back to a broad search that could select a different entitlement.
+        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+        $local:Name = [string]$Entitlement
+        $local:Entitlements = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Roles `
+                                    -Parameters @{ filter = "Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name" } |
+            Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) })
+        if ($local:Entitlements.Count -eq 0)
+        {
+            throw "Unable to find entitlement named '$($local:Name)'"
+        }
+        if ($local:Entitlements.Count -gt 1)
+        {
+            throw "Found $($local:Entitlements.Count) entitlements named '$($local:Name)'; specify the entitlement by Id"
+        }
+        $local:Entitlements[0].Id
+    }
+    elseif (-not ($Entitlement -as [int]))
     {
         try
         {

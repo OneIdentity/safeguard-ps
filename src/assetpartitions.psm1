@@ -11,7 +11,9 @@ function Resolve-SafeguardAssetPartitionId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
-        [object]$AssetPartition
+        [object]$AssetPartition,
+        [Parameter(Mandatory=$false)]
+        [switch]$RequireExactName
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -22,7 +24,25 @@ function Resolve-SafeguardAssetPartitionId
         $AssetPartition = $AssetPartition.Id
     }
 
-    if (-not ($AssetPartition -as [int]))
+    if (-not ($AssetPartition -as [int]) -and $RequireExactName)
+    {
+        # Writes must not fall back to a broad search that could select a different partition.
+        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+        $local:Name = [string]$AssetPartition
+        $local:Partitions = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET AssetPartitions `
+                                 -Parameters @{ filter = "Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name" } |
+            Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) })
+        if ($local:Partitions.Count -eq 0)
+        {
+            throw "Unable to find asset partition named '$($local:Name)'"
+        }
+        if ($local:Partitions.Count -gt 1)
+        {
+            throw "Found $($local:Partitions.Count) asset partitions named '$($local:Name)'; specify the asset partition by Id"
+        }
+        $local:Partitions[0].Id
+    }
+    elseif (-not ($AssetPartition -as [int]))
     {
         try
         {
@@ -66,7 +86,9 @@ function Resolve-AssetPartitionIdFromSafeguardSession
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$false)]
-        [switch]$UseDefault = $false
+        [switch]$UseDefault = $false,
+        [Parameter(Mandatory=$false)]
+        [switch]$RequireExactName
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -74,7 +96,8 @@ function Resolve-AssetPartitionIdFromSafeguardSession
 
     if (-not $AssetPartitionId -and $AssetPartition)
     {
-        $AssetPartitionId = (Resolve-SafeguardAssetPartitionId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $AssetPartition)
+        $AssetPartitionId = (Resolve-SafeguardAssetPartitionId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $AssetPartition `
+                                 -RequireExactName:$RequireExactName)
     }
 
     if (-not $AssetPartitionId)
@@ -129,8 +152,11 @@ function Resolve-SafeguardAssetPartitionOwners
             }
             else
             {
+                Import-Module -Name "$PSScriptRoot\groups.psm1" -Scope Local
+                $local:GroupId = Resolve-SafeguardGroupId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                    User $local:Principal -RequireExactName
                 $local:Owner = Get-SafeguardUserGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
-                    -GroupToGet $local:Principal -Fields Id
+                    -GroupToGet $local:GroupId -Fields Id
             }
 
             $local:OwnerId = $local:Owner.Id -as [int]
@@ -625,12 +651,12 @@ function Add-SafeguardAssetPartitionOwner
     }
 
     $local:PartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
-                                   -AssetPartition $AssetPartitionToEdit)
+                                   -AssetPartition $AssetPartitionToEdit -RequireExactName)
     if (-not $local:PartitionId)
     {
         $AssetPartitionToEdit = (Read-Host "AssetPartitionToEdit")
         $local:PartitionId = (Resolve-SafeguardAssetPartitionId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
-                                       -AssetPartition $AssetPartitionToEdit)
+                                       -AssetPartition $AssetPartitionToEdit -RequireExactName)
     }
 
     $local:Owners = @(Resolve-SafeguardAssetPartitionOwners -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
@@ -715,12 +741,12 @@ function Remove-SafeguardAssetPartitionOwner
     }
 
     $local:PartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
-                                   -AssetPartition $AssetPartitionToEdit)
+                                   -AssetPartition $AssetPartitionToEdit -RequireExactName)
     if (-not $local:PartitionId)
     {
         $AssetPartitionToEdit = (Read-Host "AssetPartitionToGet")
         $local:PartitionId = (Resolve-SafeguardAssetPartitionId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
-                                       -AssetPartition $AssetPartitionToEdit)
+                                       -AssetPartition $AssetPartitionToEdit -RequireExactName)
     }
 
     $local:Owners = @(Resolve-SafeguardAssetPartitionOwners -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
