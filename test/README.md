@@ -55,6 +55,34 @@ They verify that verbose diagnostics omit authorization values, request bodies,
 and echoed secrets while preserving request data, certificate selection, error
 propagation, and File output as a single byte array.
 
+## Access Policy Schedule Write Tests
+
+Run the offline PUT-capture regressions with PowerShell 7 and Pester 5 or later:
+
+```powershell
+pwsh -NoProfile -Command "Invoke-Pester -Path .\test\Unit\access-policy-schedule-writes.Tests.ps1 -CI"
+```
+
+These tests use GET-shaped policies containing computed expiry and hourly masks.
+Named edits must omit those computed fields while preserving unbound authorable
+properties. Explicit expiry clears, empty days and false values are checked
+separately; raw-object edits retain caller keys. Payload checks do not establish
+appliance acceptance or precedence between day arrays and backing masks.
+
+The live `Policies` suite independently reads expiry and all seven daily schedules
+after named edits, unrelated request/session/scope setters, and edits to copies.
+It checks the unchanged source as well as the edited copy. Its password requests
+exercise approval, all-hour allowance, empty-hour denial and expired-policy denial
+using disposable assets with non-routable names, without changing appliance time.
+Approve the appliance, credentials and disposable fixtures before running it:
+
+```powershell
+pwsh -NoProfile -Command "& .\test\Invoke-SafeguardPsTests.ps1 -Appliance '<approved-lab>' -Suite Policies -TestPrefix '<unique-prefix>' -ReportPath '<report-path>'"
+```
+
+Persisted session settings are not proof of visible client behavior. Actual SSH/RDP
+sessions require separately approved SPS and managed target fixtures.
+
 ## SPS Welcome Wizard Serialization Tests
 
 The welcome wizard request-capture tests run without an appliance using Pester 5

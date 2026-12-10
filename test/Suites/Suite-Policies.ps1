@@ -29,20 +29,36 @@
         $secPwd = ConvertTo-SecureString "Pol1234!xyzABC" -AsPlainText -Force
         $user = New-SafeguardUser -Insecure -Provider -1 -NewUserName $testUser -Password $secPwd
         $Context.SuiteData["UserId"] = $user.Id
+        Register-SgPsTestCleanup -Description "Delete policy user" -Action {
+            param($Ctx)
+            Remove-SafeguardUser -Insecure $Ctx.SuiteData['UserId']
+        }
 
         $asset = New-SafeguardAsset -Insecure -DisplayName $testAsset `
-            -Platform 521 -NetworkAddress "10.0.5.100" `
+            -Platform 521 -NetworkAddress "$($prefix.ToLowerInvariant())-policy.example.invalid" `
             -ServiceAccountCredentialType "None" -NoSshHostKeyDiscovery
         $Context.SuiteData["AssetId"] = $asset.Id
         $Context.SuiteData["TestAsset"] = $testAsset
+        Register-SgPsTestCleanup -Description "Delete policy asset" -Action {
+            param($Ctx)
+            Remove-SafeguardAsset -Insecure $Ctx.SuiteData['AssetId']
+        }
 
         $account = New-SafeguardAssetAccount -Insecure -ParentAsset $asset.Id -NewAccountName $testAccount
         $Context.SuiteData["AccountId"] = $account.Id
         $Context.SuiteData["TestAccount"] = $testAccount
+        Register-SgPsTestCleanup -Description "Delete policy account" -Action {
+            param($Ctx)
+            Remove-SafeguardAssetAccount -Insecure -AccountToDelete $Ctx.SuiteData['AccountId']
+        }
 
         $acctGroup = New-SafeguardAccountGroup -Insecure $testAccountGroup
         $Context.SuiteData["AccountGroupId"] = $acctGroup.Id
         $Context.SuiteData["TestAccountGroup"] = $testAccountGroup
+        Register-SgPsTestCleanup -Description "Delete policy account group" -Action {
+            param($Ctx)
+            Remove-SafeguardAccountGroup -Insecure $Ctx.SuiteData['AccountGroupId']
+        }
         $acctRef = "${testAsset}\${testAccount}"
         Add-SafeguardAccountGroupMember -Insecure $testAccountGroup -AccountList $acctRef
 
@@ -51,26 +67,9 @@
         $Context.SuiteData["EntitlementId"] = $entl.Id
         $Context.SuiteData["TestEntitlement"] = $testEntitlement
 
-        # Register cleanup in reverse dependency order
         Register-SgPsTestCleanup -Description "Delete policy entitlement" -Action {
             param($Ctx)
-            try { Remove-SafeguardEntitlement -Insecure $Ctx.SuiteData['EntitlementId'] } catch {}
-        }
-        Register-SgPsTestCleanup -Description "Delete policy account group" -Action {
-            param($Ctx)
-            try { Remove-SafeguardAccountGroup -Insecure $Ctx.SuiteData['AccountGroupId'] } catch {}
-        }
-        Register-SgPsTestCleanup -Description "Delete policy account" -Action {
-            param($Ctx)
-            try { Remove-SafeguardAssetAccount -Insecure $Ctx.SuiteData['AssetId'] $Ctx.SuiteData['AccountId'] } catch {}
-        }
-        Register-SgPsTestCleanup -Description "Delete policy asset" -Action {
-            param($Ctx)
-            try { Remove-SafeguardAsset -Insecure $Ctx.SuiteData['AssetId'] } catch {}
-        }
-        Register-SgPsTestCleanup -Description "Delete policy user" -Action {
-            param($Ctx)
-            try { Remove-SafeguardUser -Insecure $Ctx.SuiteData['UserId'] } catch {}
+            Remove-SafeguardEntitlement -Insecure $Ctx.SuiteData['EntitlementId']
         }
 
         # Scope replacement needs a second asset with a duplicate account name.
@@ -496,6 +495,51 @@
                 ([DateTimeOffset]$read.ExpirationDate).UtcDateTime -eq $expiry.UtcDateTime -and
                 ($read.HourlyRestrictionProperties.SundayValidHours -join ",") -eq "0,7,23"
         }
+        foreach ($setter in @("Request", "Session", "Scope")) {
+            Test-SgPsAssert "$setter setter preserves persisted expiry and all seven enabled schedules" {
+                Edit-SafeguardAccessPolicy -Insecure $policyId -EnableHourlyRestrictions $true | Out-Null
+                if ($setter -eq "Session") {
+                    Edit-SafeguardAccessPolicy -Insecure $policyId -AccessRequestType RemoteDesktop | Out-Null
+                }
+                $before = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$policyId"
+                switch ($setter) {
+                    "Request" {
+                        $properties = $before.AccessRequestProperties
+                        $properties.AllowSimultaneousAccess = -not $properties.AllowSimultaneousAccess
+                        Set-SafeguardAccessPolicyAccessRequestProperty -Insecure $policyId -AccessRequestProperties $properties | Out-Null
+                    }
+                    "Session" {
+                        $properties = $before.SessionProperties
+                        $properties.RdpShowWallpaper = -not $properties.RdpShowWallpaper
+                        Set-SafeguardAccessPolicySessionProperty -Insecure $policyId -SessionProperties $properties | Out-Null
+                    }
+                    "Scope" {
+                        Set-SafeguardAccessPolicyScopeItem -Insecure $policyId -ScopeAccounts $Context.SuiteData["ScopeAccountId"] | Out-Null
+                    }
+                }
+                $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$policyId"
+                $valid = ([DateTimeOffset]$read.ExpirationDate).UtcDateTime -eq $expiry.UtcDateTime -and
+                    $read.HourlyRestrictionProperties.EnableHourlyRestrictions -eq $true
+                foreach ($day in $days) {
+                    $valid = $valid -and ($read.HourlyRestrictionProperties."${day}ValidHours" -join ",") -eq
+                        (@(0, ([array]::IndexOf($days, $day) + 1), 23) -join ",")
+                }
+                switch ($setter) {
+                    "Request" { $valid = $valid -and $read.AccessRequestProperties.AllowSimultaneousAccess -eq $properties.AllowSimultaneousAccess }
+                    "Session" {
+                        $valid = $valid -and $read.SessionProperties.RdpShowWallpaper -eq $properties.RdpShowWallpaper
+                        Edit-SafeguardAccessPolicy -Insecure $policyId -AccessRequestType Password | Out-Null
+                    }
+                    "Scope" {
+                        $valid = $valid -and $read.ScopeItems.Count -eq 1 -and
+                            $read.ScopeItems[0].Id -eq $Context.SuiteData["ScopeAccountId"] -and $read.ScopeItems[0].ScopeItemType -eq "Account"
+                        Set-SafeguardAccessPolicyScopeItem -Insecure $policyId -ScopeAccounts $Context.SuiteData["AccountId"] | Out-Null
+                    }
+                }
+                Edit-SafeguardAccessPolicy -Insecure $policyId -EnableHourlyRestrictions $false | Out-Null
+                $valid
+            }
+        }
         Test-SgPsAssert "Mixed principal descriptors resolve IDs and objects without expanding groups" {
             Edit-SafeguardAccessPolicy -Insecure $policyId -ApproverSets @(
                 [PSCustomObject]@{ RequiredApprovers = 2; ApproverGroups = @(@{ Id = $groupId }); ApproverUsers = @($advancedUsers.Third.Id) }
@@ -598,15 +642,17 @@
                 $requestIds.Add($unexpected.Id)
             } catch {
                 if ($_.Exception.Message -match "90018|password|authentication") { throw }
+                Write-Host "Schedule denial: $($_.Exception.Message)"
                 $denied = $true
             }
             if (-not $denied) { throw "Enabled empty schedules unexpectedly allowed a request" }
             Edit-SafeguardAccessPolicy -Insecure $policyId -EnableHourlyRestrictions $false | Out-Null
             $automatic = New-SafeguardAccessRequest @requestConnection @requestArguments
             $requestIds.Add($automatic.Id)
+            $automaticRead = Invoke-SafeguardMethod @requestConnection Core GET "AccessRequests/$($automatic.Id)"
             Close-SafeguardAccessRequest @requestConnection $automatic.Id | Out-Null
             $requestIds.Remove($automatic.Id) | Out-Null
-            $automatic.State -in @("Approved", "RequestAvailable")
+            $automaticRead.State -in @("Approved", "RequestAvailable")
         }
         Test-SgPsAssert "Enabled all-hour schedules permit an automatic request without changing appliance time" {
             $allHours = @{}
@@ -614,10 +660,11 @@
             Edit-SafeguardAccessPolicy -Insecure $policyId -EnableHourlyRestrictions $true @allHours | Out-Null
             $allowed = New-SafeguardAccessRequest @requestConnection @requestArguments
             $requestIds.Add($allowed.Id)
+            $allowedRead = Invoke-SafeguardMethod @requestConnection Core GET "AccessRequests/$($allowed.Id)"
             Close-SafeguardAccessRequest @requestConnection $allowed.Id | Out-Null
             $requestIds.Remove($allowed.Id) | Out-Null
             Edit-SafeguardAccessPolicy -Insecure $policyId -EnableHourlyRestrictions $false | Out-Null
-            $allowed.State -in @("Approved", "RequestAvailable")
+            $allowedRead.State -in @("Approved", "RequestAvailable")
         }
         Test-SgPsAssert "Expired policies deny requests until expiration is explicitly cleared" {
             Edit-SafeguardAccessPolicy -Insecure $policyId -ExpirationDate ([DateTimeOffset]::UtcNow.AddDays(-2)) | Out-Null
@@ -628,6 +675,7 @@
                 $requestIds.Add($unexpected.Id)
             } catch {
                 if ($_.Exception.Message -match "90018|password|authentication") { throw }
+                Write-Host "Expiry denial: $($_.Exception.Message)"
                 $denied = $true
             }
             Edit-SafeguardAccessPolicy -Insecure $policyId -ExpirationDate $null | Out-Null
@@ -653,6 +701,19 @@
             foreach ($day in $days) {
                 $valid = $valid -and ($read.HourlyRestrictionProperties."${day}ValidHours" -join ",") -eq
                     (@(0, ([array]::IndexOf($days, $day) + 1), 23) -join ",")
+            }
+            $copyExpiry = $expiry.AddDays(1)
+            $copyHours = @{}
+            foreach ($day in $days) { $copyHours["${day}ValidHours"] = @(12, 22) }
+            $copyHours.MondayValidHours = @()
+            Edit-SafeguardAccessPolicy -Insecure $copyId -ExpirationDate $copyExpiry -EnableHourlyRestrictions $true @copyHours | Out-Null
+            $edited = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$copyId"
+            $valid = $valid -and ([DateTimeOffset]$edited.ExpirationDate).UtcDateTime -eq $copyExpiry.UtcDateTime -and
+                $edited.HourlyRestrictionProperties.EnableHourlyRestrictions -eq $true -and
+                (Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$policyId" -JsonOutput) -eq $sourceBefore
+            foreach ($day in $days) {
+                $valid = $valid -and ($edited.HourlyRestrictionProperties."${day}ValidHours" -join ",") -eq
+                    ($copyHours["${day}ValidHours"] -join ",")
             }
             $valid
         }
@@ -1347,8 +1408,15 @@
             $copy.ScopeItems = @($copy.ScopeItems | Select-Object -First 1)
             Invoke-SafeguardMethod -Insecure Core PUT "AccessPolicies/$copyId" -Body $copy | Out-Null
             $edited = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$copyId"
-            @($edited.ApproverSets[0].Approvers).Count -eq 1 -and
+            $valid = @($edited.ApproverSets[0].Approvers).Count -eq 1 -and
+                ([DateTimeOffset]$edited.ExpirationDate).UtcDateTime -eq ([DateTimeOffset]$copy.ExpirationDate).UtcDateTime -and
+                $edited.HourlyRestrictionProperties.EnableHourlyRestrictions -eq $copy.HourlyRestrictionProperties.EnableHourlyRestrictions -and
                 (Get-PolicyConfiguration $richId) -eq $Context.SuiteData["RichBefore"]
+            foreach ($day in @("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")) {
+                $valid = $valid -and ($edited.HourlyRestrictionProperties."${day}ValidHours" -join ",") -eq
+                    ($copy.HourlyRestrictionProperties."${day}ValidHours" -join ",")
+            }
+            $valid
         }
 
         # --- Duplicate-name prevalidation ---
