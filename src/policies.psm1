@@ -123,13 +123,6 @@ function Set-SafeguardAccessPolicyAuthoringInput
             if ($local:Field -eq "SessionConnectionPolicyRef" -and $local:Value -eq "") { $local:Value = $null }
             $local:Properties[$local:Field] = $local:Value
         }
-        if ($local:Container -eq "HourlyRestrictionProperties")
-        {
-            foreach ($local:Mask in "MonHourly", "TueHourly", "WedHourly", "ThuHourly", "FriHourly", "SatHourly", "SunHourly")
-            {
-                $local:Properties.Remove($local:Mask)
-            }
-        }
         if ($Policy -is [System.Collections.IDictionary]) { $Policy[$local:Container] = $local:Properties }
         else { $Policy | Add-Member -MemberType NoteProperty -Name $local:Container -Value $local:Properties -Force }
     }
@@ -2332,7 +2325,8 @@ not v4 controls.
 
 .PARAMETER ExpirationDate
 Absolute offset-aware expiration serialized as ISO 8601. Null clears it; omission
-preserves it. Does not set computed IsExpired or change checkout/escalation durations.
+preserves it. Attribute edits omit computed IsExpired from the update payload.
+This parameter does not change checkout/escalation durations.
 
 .PARAMETER EnableHourlyRestrictions
 Updates only the enable flag. Disabling retains schedules; supplying hours does not
@@ -2550,6 +2544,16 @@ function Edit-SafeguardAccessPolicy
 
             $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure @local:ResolveParams $PolicyToEdit
             $AccessPolicyObject = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "AccessPolicies/$($local:AccessPolicyId)")
+
+            # Keep computed expiry and backing masks out of the attribute update payload.
+            $AccessPolicyObject.PSObject.Properties.Remove("IsExpired")
+            if ($null -ne $AccessPolicyObject.HourlyRestrictionProperties)
+            {
+                foreach ($local:Mask in "MonHourly", "TueHourly", "WedHourly", "ThuHourly", "FriHourly", "SatHourly", "SunHourly")
+                {
+                    $AccessPolicyObject.HourlyRestrictionProperties.PSObject.Properties.Remove($local:Mask)
+                }
+            }
 
             if ($PSBoundParameters.ContainsKey("Name")) { $AccessPolicyObject.Name = $Name }
             if ($PSBoundParameters.ContainsKey("Description")) { $AccessPolicyObject.Description = $Description }
