@@ -14,7 +14,9 @@ function Resolve-SafeguardGroupId
         [ValidateSet("User", "Asset", "Account", IgnoreCase=$true)]
         [string]$GroupType,
         [Parameter(Mandatory=$true,Position=1)]
-        [object]$Group
+        [object]$Group,
+        [Parameter(Mandatory=$false)]
+        [switch]$RequireExactName
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -35,7 +37,24 @@ function Resolve-SafeguardGroupId
         $Group = $Group.Id
     }
 
-    if (-not ($Group -as [int]))
+    if (-not ($Group -as [int]) -and $RequireExactName)
+    {
+        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+        $local:Name = [string]$Group
+        $local:Groups = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $local:RelativeUrl `
+                              -Parameters @{ filter = "Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name" } |
+            Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) })
+        if ($local:Groups.Count -eq 0)
+        {
+            throw "Unable to find $($GroupType.ToLower()) group named '$($local:Name)'"
+        }
+        if ($local:Groups.Count -gt 1)
+        {
+            throw "Found $($local:Groups.Count) $($GroupType.ToLower()) groups named '$($local:Name)'; specify the group by Id"
+        }
+        $local:Groups[0].Id
+    }
+    elseif (-not ($Group -as [int]))
     {
         $local:EscapedName = $Group -replace "'", "\'"
         $local:Groups = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $local:RelativeUrl `

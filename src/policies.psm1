@@ -69,7 +69,8 @@ function Resolve-SafeguardAccessPolicyApproverSets
                 else
                 {
                     Import-Module -Name "$PSScriptRoot\groups.psm1" -Scope Local
-                    $local:Resolved = @(Get-SafeguardUserGroup @local:Connection -GroupToGet $local:Selector)
+                    $local:Resolved = @(Get-SafeguardUserGroup @local:Connection `
+                        -GroupToGet (Resolve-SafeguardGroupId @local:Connection User $local:Selector -RequireExactName))
                 }
                 if ($local:Resolved.Count -ne 1 -or -not $local:Resolved[0].Id)
                 {
@@ -263,7 +264,9 @@ function Resolve-SafeguardAccessPolicyId
         [Parameter(Mandatory=$false)]
         [int]$EntitlementId,
         [Parameter(Mandatory=$true,Position=0)]
-        [object]$AccessPolicy
+        [object]$AccessPolicy,
+        [Parameter(Mandatory=$false)]
+        [switch]$RequireExactName
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
@@ -274,7 +277,34 @@ function Resolve-SafeguardAccessPolicyId
         $AccessPolicy = $AccessPolicy.Id
     }
 
-    if (-not ($AccessPolicy -as [int]))
+    if (-not ($AccessPolicy -as [int]) -and $RequireExactName)
+    {
+        # Writes must not fall back to a broad search that could select a different policy.
+        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+        $local:Name = [string]$AccessPolicy
+        $local:PreFilter = ""
+        $local:Within = ""
+        if ($PSBoundParameters.ContainsKey("EntitlementId"))
+        {
+            $local:PreFilter = "RoleId eq $EntitlementId and "
+            $local:Within = " in entitlement Id $EntitlementId"
+        }
+        $local:AccessPolicies = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET AccessPolicies `
+                                      -Parameters @{ filter = "$($local:PreFilter)Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name,RoleId,RoleName" } |
+            Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) -and
+                (-not $PSBoundParameters.ContainsKey("EntitlementId") -or $_.RoleId -eq $EntitlementId) })
+        if ($local:AccessPolicies.Count -eq 0)
+        {
+            throw "Unable to find access policy named '$($local:Name)'$($local:Within)"
+        }
+        if ($local:AccessPolicies.Count -gt 1)
+        {
+            $local:Where = ($local:AccessPolicies | ForEach-Object { "Id $($_.Id) in entitlement '$($_.RoleName)' (Id $($_.RoleId))" }) -join "; "
+            throw "Access policy name '$($local:Name)' is ambiguous: $($local:Where). Specify the entitlement or the policy Id"
+        }
+        $local:AccessPolicies[0].Id
+    }
+    elseif (-not ($AccessPolicy -as [int]))
     {
         $local:Filter = "Name ieq '$AccessPolicy'"
         if ($PSBoundParameters.ContainsKey("EntitlementId"))
@@ -1597,14 +1627,16 @@ function Resolve-SafeguardAccessPolicyScopeItems
     foreach ($local:AccountGroup in $ScopeAccountGroups)
     {
         Import-Module -Name "$PSScriptRoot\groups.psm1" -Scope Local
-        $local:GroupId = (Get-SafeguardAccountGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:AccountGroup).Id
+        $local:GroupId = (Get-SafeguardAccountGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            (Resolve-SafeguardGroupId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Account $local:AccountGroup -RequireExactName)).Id
         $local:ScopeItems += @{ Id = $local:GroupId; ScopeItemType = "AccountGroup" }
     }
 
     foreach ($local:AssetGroup in $ScopeAssetGroups)
     {
         Import-Module -Name "$PSScriptRoot\groups.psm1" -Scope Local
-        $local:GroupId = (Get-SafeguardAssetGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:AssetGroup).Id
+        $local:GroupId = (Get-SafeguardAssetGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+            (Resolve-SafeguardGroupId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Asset $local:AssetGroup -RequireExactName)).Id
         $local:ScopeItems += @{ Id = $local:GroupId; ScopeItemType = "AssetGroup" }
     }
 
@@ -1979,7 +2011,7 @@ function Add-SafeguardAccessPolicy
                 throw "ApproverSets cannot be combined with ApproverUsers or ApproverGroups."
             }
             Import-Module -Name "$PSScriptRoot\entitlements.psm1" -Scope Local
-            $local:EntitlementId = Resolve-SafeguardEntitlementId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $Entitlement
+            $local:EntitlementId = Resolve-SafeguardEntitlementId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $Entitlement -RequireExactName
 
             # Normalize access request type aliases
             if ($AccessRequestType -ieq "RDP") { $AccessRequestType = "RemoteDesktop" }
@@ -2074,7 +2106,8 @@ function Add-SafeguardAccessPolicy
                 foreach ($local:Group in $ApproverGroups)
                 {
                     Import-Module -Name "$PSScriptRoot\groups.psm1" -Scope Local
-                    $local:ResolvedGroup = (Get-SafeguardUserGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -GroupToGet $local:Group)
+                    $local:ResolvedGroup = (Get-SafeguardUserGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                        -GroupToGet (Resolve-SafeguardGroupId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure User $local:Group -RequireExactName))
                     $local:Approvers += @{ Id = $local:ResolvedGroup.Id; PrincipalKind = "Group" }
                 }
                 $AccessPolicyObject.ApproverProperties = @{ RequireApproval = $true }
@@ -2161,10 +2194,10 @@ function Remove-SafeguardAccessPolicy
     if ($PSBoundParameters.ContainsKey("Entitlement"))
     {
         Import-Module -Name "$PSScriptRoot\entitlements.psm1" -Scope Local
-        $local:ResolveParams["EntitlementId"] = (Resolve-SafeguardEntitlementId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $Entitlement)
+        $local:ResolveParams["EntitlementId"] = (Resolve-SafeguardEntitlementId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $Entitlement -RequireExactName)
     }
 
-    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure @local:ResolveParams $PolicyToDelete
+    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure @local:ResolveParams $PolicyToDelete -RequireExactName
     Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core DELETE "AccessPolicies/$($local:AccessPolicyId)"
 }
 
@@ -2539,10 +2572,10 @@ function Edit-SafeguardAccessPolicy
             if ($PSBoundParameters.ContainsKey("EntitlementToEdit"))
             {
                 Import-Module -Name "$PSScriptRoot\entitlements.psm1" -Scope Local
-                $local:ResolveParams["EntitlementId"] = (Resolve-SafeguardEntitlementId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $EntitlementToEdit)
+                $local:ResolveParams["EntitlementId"] = (Resolve-SafeguardEntitlementId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $EntitlementToEdit -RequireExactName)
             }
 
-            $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure @local:ResolveParams $PolicyToEdit
+            $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure @local:ResolveParams $PolicyToEdit -RequireExactName
             $AccessPolicyObject = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "AccessPolicies/$($local:AccessPolicyId)")
 
             # Keep computed expiry and backing masks out of the attribute update payload.
@@ -2649,7 +2682,8 @@ function Edit-SafeguardAccessPolicy
                 foreach ($local:Group in $ApproverGroups)
                 {
                     Import-Module -Name "$PSScriptRoot\groups.psm1" -Scope Local
-                    $local:ResolvedGroup = (Get-SafeguardUserGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -GroupToGet $local:Group)
+                    $local:ResolvedGroup = (Get-SafeguardUserGroup -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
+                        -GroupToGet (Resolve-SafeguardGroupId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure User $local:Group -RequireExactName))
                     $local:Approvers += @{ Id = $local:ResolvedGroup.Id; PrincipalKind = "Group" }
                 }
                 $AccessPolicyObject.ApproverProperties = @{ RequireApproval = $true }
@@ -2805,7 +2839,7 @@ function Set-SafeguardAccessPolicyAccessRequestProperty
     }
 
     $local:Connection = @{ AccessToken = $AccessToken; Appliance = $Appliance; Insecure = $Insecure }
-    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId @local:Connection $PolicyToEdit
+    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId @local:Connection $PolicyToEdit -RequireExactName
     if ($PSBoundParameters.ContainsKey("SessionAccessAccounts"))
     {
         $local:Properties.SessionAccessAccountType = "PolicySpecific"
@@ -3010,7 +3044,7 @@ function Set-SafeguardAccessPolicySessionProperty
 
     $local:HasRdpInput = @($PSBoundParameters.Keys | Where-Object { $_ -like "RdpApplication*" }).Count -gt 0
     $local:Connection = @{ AccessToken = $AccessToken; Appliance = $Appliance; Insecure = $Insecure }
-    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId @local:Connection $PolicyToEdit
+    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId @local:Connection $PolicyToEdit -RequireExactName
     $local:Policy = Get-SafeguardAccessPolicy @local:Connection -PolicyToGet $local:AccessPolicyId
     # Non-application getters also return an application object with null/false defaults.
     $local:HasRdpSettings = @($local:Properties.RemoteDesktopApplicationProperties.Values | Where-Object { $_ }).Count -gt 0
@@ -3170,9 +3204,9 @@ function Set-SafeguardAccessPolicyScopeItem
     if ($PSBoundParameters.ContainsKey("EntitlementToEdit"))
     {
         Import-Module -Name "$PSScriptRoot\entitlements.psm1" -Scope Local
-        $local:ResolveParams["EntitlementId"] = Resolve-SafeguardEntitlementId @local:Connection $EntitlementToEdit
+        $local:ResolveParams["EntitlementId"] = Resolve-SafeguardEntitlementId @local:Connection $EntitlementToEdit -RequireExactName
     }
-    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId @local:Connection @local:ResolveParams $PolicyToEdit
+    $local:AccessPolicyId = Resolve-SafeguardAccessPolicyId @local:Connection @local:ResolveParams $PolicyToEdit -RequireExactName
 
     $local:ScopeItems = @()
     if (-not $Clear)
