@@ -635,6 +635,34 @@
                 -PrivilegeGroupMembershipList $null
         } -ExpectedMessage "PrivilegeGroupMembershipList"
 
+        # --- Elevation-group parent validation: an account selector must belong to the supplied asset ---
+        $defaultAssetId = $Context.SuiteData["AssetId"]
+        $defaultAccountId = $Context.SuiteData["AccountId"]
+        $defaultBefore = Get-SafeguardAssetAccount -Insecure -AccountToGet $defaultAccountId |
+            Select-Object -Property ($unrelatedProperties + "PrivilegeGroupMembershipList") |
+            ConvertTo-Json -Depth 100 -Compress
+        $forgedAccount = Get-SafeguardAssetAccount -Insecure -AccountToGet $scopedAccountId
+        $forgedAccount.Asset.Id = $defaultAssetId
+        foreach ($case in @(
+            @{ Label = "numeric IDs"; Asset = $defaultAssetId; Account = $scopedAccountId }
+            @{ Label = "numeric IDs in reverse"; Asset = $scopedAssetId; Account = $defaultAccountId }
+            @{ Label = "an account object with a forged parent"; Asset = $defaultAssetId; Account = $forgedAccount }
+        )) {
+            $mismatch = $case
+            Test-SgPsAssertThrows "Elevation-group getter rejects a mismatched asset and account using $($mismatch.Label)" {
+                $null = Get-SafeguardAccountElevationGroup -Insecure -AssetToGet $mismatch.Asset -AccountToGet $mismatch.Account
+            } -ExpectedMessage "does not belong to asset"
+            Test-SgPsAssertThrows "Elevation-group setter rejects a mismatched asset and account using $($mismatch.Label)" {
+                $null = Set-SafeguardAccountElevationGroup -Insecure -AssetToEdit $mismatch.Asset -AccountToEdit $mismatch.Account `
+                    -PrivilegeGroupMembershipList @("Target Mismatch")
+            } -ExpectedMessage "does not belong to asset"
+        }
+        Test-SgPsAssert "Rejected mismatched elevation-group updates leave the other asset's account unchanged" {
+            (Get-SafeguardAssetAccount -Insecure -AccountToGet $defaultAccountId |
+                Select-Object -Property ($unrelatedProperties + "PrivilegeGroupMembershipList") |
+                ConvertTo-Json -Depth 100 -Compress) -ceq $defaultBefore
+        }
+
         # A non-interactive child rejects omitted mandatory parameters instead of prompting.
         foreach ($case in @(
             @{ Label = "getter account selector"; Invocation = "Get-SafeguardAccountElevationGroup"; Parameter = "AccountToGet" }
