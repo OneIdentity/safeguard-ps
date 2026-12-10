@@ -55,6 +55,18 @@ polling address selection. End-to-end welcome wizard validation requires a
 disposable, uninitialized SPS appliance; do not run setup against an appliance
 whose configuration must be retained.
 
+## Account Elevation-group Offline Tests
+
+Run the request-capture regression tests without an appliance using Pester 5 or later:
+
+```powershell
+Invoke-Pester -Path .\test\Unit\account-elevation-group.Tests.ps1
+```
+
+These cover persisted parent validation for asset/account pairs, account-only calls,
+name and partition resolution, replacement and clearing, preservation of unrelated
+fields, and API error propagation. Mismatched pairs must fail without a PUT.
+
 ## Assigned-principal and Owner Reporting
 
 The Entitlements, Policies, Assets, and AssetAccounts suites exercise the assigned

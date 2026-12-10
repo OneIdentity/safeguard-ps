@@ -1965,6 +1965,8 @@ Get the PrivilegeGroupMembershipList of a single asset account using
 Get-SafeguardAssetAccount. Entries are target-system group-name strings for
 account JIT privileges, not Safeguard account-group IDs. An empty list emits
 no entries. The appliance must support PrivilegeGroupMembershipList.
+When an asset is supplied, the persisted account must belong to that asset;
+a mismatched asset/account pair fails instead of returning another asset's groups.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -2036,7 +2038,18 @@ function Get-SafeguardAccountElevationGroup
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
+    if ($AssetToGet)
+    {
+        $local:AssetId = Resolve-SafeguardAssetId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
+            -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -Asset $AssetToGet
+        $PSBoundParameters["AssetToGet"] = $local:AssetId
+    }
     $local:Account = Get-SafeguardAssetAccount @PSBoundParameters
+    # Numeric account selectors bypass parent validation in the shared resolver.
+    if ($AssetToGet -and $local:Account.Asset.Id -ne $local:AssetId)
+    {
+        throw "Account Id $($local:Account.Id) does not belong to asset Id $($local:AssetId). Supply the account's parent asset or omit -AssetToGet to select by account alone."
+    }
     if (-not $local:Account.PSObject.Properties["PrivilegeGroupMembershipList"])
     {
         throw "The account does not expose PrivilegeGroupMembershipList. The appliance must support account JIT privileges."
@@ -2579,6 +2592,8 @@ using Edit-SafeguardAssetAccount, preserving unrelated account properties.
 Entries are target-system group-name strings for account JIT privileges, not
 Safeguard account-group IDs. Names are not resolved through Safeguard group cmdlets.
 An explicitly empty array clears the list; an omitted or null list is not accepted.
+When an asset is supplied, the persisted account must belong to that asset;
+a mismatched asset/account pair fails without writing any account.
 
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
@@ -2657,7 +2672,27 @@ function Set-SafeguardAccountElevationGroup
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    Edit-SafeguardAssetAccount @PSBoundParameters
+    $local:Parameters = @{} + $PSBoundParameters
+    $local:Parameters.Remove("PrivilegeGroupMembershipList")
+    $local:Parameters.Remove("AssetToEdit")
+    $local:Parameters.Remove("AccountToEdit")
+    $local:Parameters["AccountToGet"] = $AccountToEdit
+    if ($AssetToEdit)
+    {
+        $local:AssetId = Resolve-SafeguardAssetId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
+            -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -Asset $AssetToEdit
+        $local:Parameters["AssetToGet"] = $local:AssetId
+    }
+    $local:Account = Get-SafeguardAssetAccount @local:Parameters
+    # Validate the persisted parent, not an Asset embedded in the caller's selector.
+    if ($AssetToEdit -and $local:Account.Asset.Id -ne $local:AssetId)
+    {
+        throw "Account Id $($local:Account.Id) does not belong to asset Id $($local:AssetId). Supply the account's parent asset or omit -AssetToEdit to select by account alone."
+    }
+    $local:Account.PrivilegeGroupMembershipList = $PrivilegeGroupMembershipList
+    $local:Parameters.Remove("AssetToGet")
+    $local:Parameters.Remove("AccountToGet")
+    Edit-SafeguardAssetAccount @local:Parameters -AccountObject $local:Account
 }
 
 <#
