@@ -1578,16 +1578,16 @@
 
         Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an ambiguous policy name" {
             Set-SafeguardAccessPolicyScopeItem -Insecure $names["Rich"] -ScopeAssets $scopeAsset.Id
-        } -ExpectedMessage "access policies matching '$($names['Rich'])'"
+        } -ExpectedMessage "Access policy name '$($names['Rich'])' is ambiguous"
         Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an ambiguous account name" {
             Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAccounts $Context.SuiteData["TestAccount"]
         } -ExpectedMessage "Found 2 policy accounts matching"
         Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an unknown policy" {
             Set-SafeguardAccessPolicyScopeItem -Insecure "$($Context.TestPrefix)_MissingPolicy" -Clear
-        } -ExpectedMessage "Unable to find access policy matching"
+        } -ExpectedMessage "Unable to find access policy named '$($Context.TestPrefix)_MissingPolicy'"
         Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an unknown scope name" {
             Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAccountGroups "$($Context.TestPrefix)_MissingGroup"
-        } -ExpectedMessage "Unable to find account group matching"
+        } -ExpectedMessage "Unable to find account group named '$($Context.TestPrefix)_MissingGroup'"
         Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem reports a server error for an unknown asset ID" {
             Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAssets ([int]::MaxValue)
         } -ExpectedMessage "404: Not Found"
@@ -1804,7 +1804,7 @@
         } -ExpectedMessage "argument is null"
         Test-SgPsAssertThrows "Access request replacement rejects an unknown policy" {
             Set-SafeguardAccessPolicyAccessRequestProperty -Insecure "$($requestPolicyName)_Missing" -AccessRequestProperties $beforeErrors
-        } -ExpectedMessage "Unable to find access policy matching"
+        } -ExpectedMessage "Unable to find access policy named '$($requestPolicyName)_Missing'"
         Test-SgPsAssertThrows "Access request replacement surfaces appliance validation errors" {
             Set-SafeguardAccessPolicyAccessRequestProperty -Insecure $requestPolicyId -AccessRequestProperties $beforeErrors `
                 -SessionAccessAccounts $Context.SuiteData["AccountId"]

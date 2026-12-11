@@ -569,7 +569,7 @@
         }
         Test-SgPsAssertThrows "Session replacement rejects an unknown policy name" {
             Set-SafeguardAccessPolicySessionProperty -Insecure "$($names.App)_Missing" -SessionProperties @{}
-        } -ExpectedMessage "Unable to find access policy matching"
+        } -ExpectedMessage "Unable to find access policy named '$($names.App)_Missing'"
         Test-SgPsAssertThrows "Session replacement preserves the API not-found error for an unknown policy ID" {
             Set-SafeguardAccessPolicySessionProperty -Insecure ([int]::MaxValue) -SessionProperties @{}
         } -ExpectedMessage "404: Not Found"
@@ -586,7 +586,7 @@
                 Remove-SafeguardAccessPolicy -Insecure $policyId
             }.GetNewClosure())
             Set-SafeguardAccessPolicySessionProperty -Insecure $names.ErrorDesktop -SessionProperties @{}
-        } -ExpectedMessage "access policies matching"
+        } -ExpectedMessage "Access policy name '$($names.ErrorDesktop)' is ambiguous"
         Test-SgPsAssert "Rejected replacements leave the complete RDP policy unchanged" {
             (Get-SafeguardAccessPolicy -Insecure $errorAppId | ConvertTo-Json -Depth 100 -Compress) -ceq $beforeErrors
         }
