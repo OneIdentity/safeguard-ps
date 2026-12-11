@@ -872,6 +872,23 @@
                 $sets.Count -eq 101 -and @($sets | Where-Object { $_.RequiredApprovers -ne 1 -or @($_.Approvers).Count -ne 1 }).Count -eq 0 -and
                 (($setApprovers.Id | Sort-Object) -join ",") -eq $expected
         }
+        Test-SgPsAssert "Approver getters keep approver sets that look identical across pages" {
+            # Each set holds a distinct group; projecting away Ids makes all 101 sets identical across the page boundary.
+            $id = $Context.SuiteData["PagingPolicyId"]
+            $full = @(Get-SafeguardAccessPolicyApprover -Insecure $id)
+            $projected = @(Get-SafeguardAccessPolicyApprover -Insecure $id -Fields PrincipalKind)
+            $resolved = @(Get-SafeguardAccessPolicyApprover -Insecure $id -ResolveGroups -Fields Id)
+            $fullGroupIds = @($full | ForEach-Object { @($_.Approvers)[0].Id }) -join ","
+            $resolvedGroupIds = @($resolved | ForEach-Object { @(@($_.Approvers)[0].Grants)[0].GroupId }) -join ","
+            $full.Count -eq 101 -and $projected.Count -eq 101 -and
+                @($projected | Where-Object {
+                    $_.RequiredApprovers -ne 1 -or @($_.Approvers).Count -ne 1 -or
+                    @($_.Approvers)[0].PrincipalKind -ne "Group" -or $null -ne @($_.Approvers)[0].Id
+                }).Count -eq 0 -and
+                $resolved.Count -eq 101 -and ((@($resolved.SetIndex) -join ",") -eq ((0..100) -join ",")) -and
+                @($resolved | Where-Object { $_.RequiredApprovers -ne 1 -or @($_.Approvers).Count -ne 1 }).Count -eq 0 -and
+                $resolvedGroupIds -eq $fullGroupIds
+        }
         foreach ($command in @("Get-SafeguardAccessPolicyApprover", "Get-SafeguardAccessPolicyReviewer", "Get-SafeguardAccessPolicyRequester")) {
             Test-SgPsAssert "$command emits no objects for empty assignments" {
                 @(& $command -Insecure $emptyAssignedPolicy.Id).Count -eq 0

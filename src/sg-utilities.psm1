@@ -86,17 +86,43 @@ function Get-SafeguardAssignmentCollection
     $local:Query = $Parameters.Clone()
     $local:Query["page"] = 0
     $local:Query["limit"] = 100
-    do
+    # Only an empty page ends the loop, so a page that repeats an earlier one would never terminate.
+    # Whole pages are compared in returned order because items such as approver sets have no Id.
+    $local:SeenPages = @{}
+    $local:Hasher = [System.Security.Cryptography.SHA256]::Create()
+    try
     {
-        $local:Items = Invoke-SafeguardMethod -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
-            Core GET $RelativeUrl -Parameters $local:Query
-        foreach ($local:Item in $local:Items)
+        do
         {
-            $local:Item
-        }
-        $local:Query["page"]++
-        # An empty page, rather than a short page, also handles appliance page-size caps.
-    } while ($null -ne $local:Items -and $local:Items.Count -gt 0)
+            # Assigned rather than wrapped in @() because an empty response arrives as one unenumerated empty array.
+            $local:Response = Invoke-SafeguardMethod -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
+                Core GET $RelativeUrl -Parameters $local:Query
+            $local:Items = @()
+            if ($null -ne $local:Response) { $local:Items = @($local:Response) }
+            if ($local:Items.Count -gt 0)
+            {
+                $local:PageJson = ConvertTo-Json -InputObject $local:Items -Depth 100 -Compress
+                $local:PageKey = [System.BitConverter]::ToString(
+                    $local:Hasher.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($local:PageJson)))
+                if ($local:SeenPages.ContainsKey($local:PageKey))
+                {
+                    throw ("Paging made no progress for '{0}': page {1} repeated page {2} ({3} items); the collection is incomplete" -f `
+                        $RelativeUrl, $local:Query["page"], $local:SeenPages[$local:PageKey], $local:Items.Count)
+                }
+                $local:SeenPages[$local:PageKey] = $local:Query["page"]
+                foreach ($local:Item in $local:Items)
+                {
+                    $local:Item
+                }
+            }
+            $local:Query["page"]++
+            # An empty page, rather than a short page, also handles appliance page-size caps.
+        } while ($local:Items.Count -gt 0)
+    }
+    finally
+    {
+        $local:Hasher.Dispose()
+    }
 }
 
 function Get-SafeguardPrincipalFieldProjection
