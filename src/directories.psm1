@@ -315,7 +315,8 @@ function Select-SafeguardDirectoryParentAccount
     }
     $local:Results
 }
-# Adds Asset.Id to a field projection when needed and reports what must be removed afterward
+# Ensures a field projection returns Asset.Id for parent classification and reports what must be removed afterward.
+# A leading '-' makes the whole list an exclusion, matching the API fields syntax.
 function Get-SafeguardDirectoryAccountProjection
 {
     [CmdletBinding()]
@@ -330,9 +331,35 @@ function Get-SafeguardDirectoryAccountProjection
     $local:StripField = $null
     if ($Fields)
     {
-        # Fields may arrive as a single comma-separated string or as an array
-        $local:Requested = @($Fields | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-        if (-not ($local:Requested | Where-Object { $_ -ieq "Asset" -or $_ -ieq "Asset.Id" }))
+        $local:FieldList = ($Fields -join ",").Trim()
+        $local:Requested = @($local:FieldList -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($local:FieldList.StartsWith("-"))
+        {
+            # An unrelated exclusion already returns Asset.Id; only a parent-field exclusion must be fetched and removed later.
+            $local:Names = @($local:Requested | ForEach-Object { $_.TrimStart("-") } | Where-Object { $_ })
+            $local:ParentNames = @($local:Names | Where-Object { $_ -ieq "Asset" -or $_ -ieq "Asset.Id" })
+            if ($local:ParentNames.Count -gt 0)
+            {
+                if ($local:ParentNames | Where-Object { $_ -ieq "Asset" })
+                {
+                    $local:StripField = "Asset"
+                }
+                else
+                {
+                    $local:StripField = "Asset.Id"
+                }
+                $local:Kept = @($local:Names | Where-Object { $_ -ine "Asset" -and $_ -ine "Asset.Id" })
+                if ($local:Kept.Count -gt 0)
+                {
+                    $Fields = @("-" + ($local:Kept -join ","))
+                }
+                else
+                {
+                    $Fields = $null
+                }
+            }
+        }
+        elseif (-not ($local:Requested | Where-Object { $_ -ieq "Asset" -or $_ -ieq "Asset.Id" }))
         {
             if ($local:Requested | Where-Object { $_ -ilike "Asset.*" })
             {
@@ -1651,7 +1678,8 @@ An integer containing the ID of the directory to get accounts from or a string c
 An integer containing the ID of the account to get or a string containing the name.
 
 .PARAMETER Fields
-An array of the account property names to return.
+An array of the account property names to return.  Uses the API fields syntax,
+including a leading '-' to exclude properties.
 
 .INPUTS
 None.
@@ -1752,7 +1780,8 @@ A string to search for in the directory account.
 A string to pass to the -filter query parameter in the Safeguard Web API.
 
 .PARAMETER Fields
-An array of the directory account property names to return.
+An array of the directory account property names to return.  Uses the API fields
+syntax, including a leading '-' to exclude properties.
 
 .INPUTS
 None.
