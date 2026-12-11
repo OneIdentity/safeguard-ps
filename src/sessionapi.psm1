@@ -313,7 +313,13 @@ function Get-SafeguardSpsWelcomeWizardStatus
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    (Invoke-RestMethod -Method GET -Headers @{'Accept' = 'application/json'} -UserAgent $script:SpsUserAgent -Uri "https://$($Appliance)/api/setup" -SkipCertificateCheck).status
+    # A newly deployed SPS presents a self-signed certificate, so verification is always skipped.
+    Import-Module -Name "$PSScriptRoot\sslhandling.psm1" -Scope Local
+    Edit-SslVersionSupport
+    Disable-SslVerification
+    $PSDefaultParameterValues = Get-SafeguardSslPreferences
+
+    (Invoke-RestMethod -Method GET -Headers @{'Accept' = 'application/json'} -UserAgent $script:SpsUserAgent -Uri "https://$($Appliance)/api/setup").status
 }
 
 <#
@@ -446,7 +452,13 @@ function Complete-SafeguardSpsWelcomeWizard
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    $local:Response = (Invoke-RestMethod -Method GET -Headers @{'Accept' = 'application/json'} -UserAgent $script:SpsUserAgent -Uri "https://$($Appliance)/api/setup" -SkipCertificateCheck)
+    # A newly deployed SPS presents a self-signed certificate, so verification is always skipped.
+    Import-Module -Name "$PSScriptRoot\sslhandling.psm1" -Scope Local
+    Edit-SslVersionSupport
+    Disable-SslVerification
+    $PSDefaultParameterValues = Get-SafeguardSslPreferences
+
+    $local:Response = (Invoke-RestMethod -Method GET -Headers @{'Accept' = 'application/json'} -UserAgent $script:SpsUserAgent -Uri "https://$($Appliance)/api/setup")
     if ($local:Response.status -ine "uninitialized")
     {
         Write-Host -ForegroundColor "Configuration Status: $($local:Response.status)"
@@ -538,7 +550,7 @@ function Complete-SafeguardSpsWelcomeWizard
     }
     # On an address change SPS does not return a response, and Invoke-RestMethod errors out
     try { $local:Status = (Invoke-RestMethod -Method POST -Headers @{'Content-type' = 'application/json'} -Timeout $Timeout `
-                            -UserAgent $script:SpsUserAgent -Uri "https://$($Appliance)/api/setup" -Body $local:JsonBody -SkipCertificateCheck).status }
+                            -UserAgent $script:SpsUserAgent -Uri "https://$($Appliance)/api/setup" -Body $local:JsonBody).status }
     catch { $local:Status = "unknown" }
 
     Start-Sleep 5 # up front wait to solve new transition timing issues
@@ -549,7 +561,7 @@ function Complete-SafeguardSpsWelcomeWizard
     do {
         Write-Progress -Activity "Waiting for completed status" -Status "Current: $($local:Status)" -PercentComplete (($local:TimeElapsed / $Timeout) * 100)
         try { $local:Status = (Invoke-RestMethod -Method Get -Headers @{'Accept'='application/json'} -UserAgent $script:SpsUserAgent -Uri "https://$($local:PollAddress)/api/setup" `
-                                -SkipCertificateCheck -timeout $Timeout).status }
+                                -timeout $Timeout).status }
         catch { $local:Status = "unknown" }
         Start-Sleep 2
         $local:TimeElapsed = (((Get-Date) - $local:StartTime).TotalSeconds)
