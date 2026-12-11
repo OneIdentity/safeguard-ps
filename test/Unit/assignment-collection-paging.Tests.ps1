@@ -25,7 +25,6 @@ Describe 'Assignment collection paging' {
             if ($page.Count -gt 0) { $page } else { , $page }
         }
 
-        function script:Copy-Fixture($Value) { $Value | ConvertTo-Json -Depth 100 -Compress | ConvertFrom-Json }
         function script:Get-Collection([string]$Url) {
             InModuleScope sg-utilities -Parameters @{ Url = $Url } {
                 param($Url)
@@ -101,12 +100,14 @@ Describe 'Assignment collection paging' {
         }
 
         It 'returns every set with unchanged order, boundaries and quorum' {
-            $expected = @($script:SetPages | ForEach-Object { $_ })
+            # Sets are serialized one at a time because Windows PowerShell can wrap a whole array as {"value":[...]}.
+            $expected = @($script:SetPages | ForEach-Object { $_ } | ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 100 -Compress })
 
-            $result = @(Get-SafeguardAccessPolicyApprover -PolicyToGet ([pscustomobject]@{ Id = 7 }))
+            $result = @(Get-SafeguardAccessPolicyApprover -PolicyToGet ([pscustomobject]@{ Id = 7 }) |
+                ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 100 -Compress })
 
-            (ConvertTo-Json -InputObject $result -Depth 100 -Compress) |
-                Should -BeExactly (ConvertTo-Json -InputObject (Copy-Fixture $expected) -Depth 100 -Compress)
+            $result.Count | Should -Be 5
+            for ($i = 0; $i -lt $expected.Count; $i++) { $result[$i] | Should -BeExactly $expected[$i] }
         }
 
         It 'keeps SetIndex and RequiredApprovers aligned when resolving groups' {
