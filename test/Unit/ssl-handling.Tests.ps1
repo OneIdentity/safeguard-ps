@@ -216,6 +216,10 @@ Describe 'Issue-650 -- HTTP/1.1 pin and optional TLS min/max enforcement' {
                 $prefs = Get-SafeguardWebRequestPreference -MinimumTlsVersion '1.3'
                 $prefs['SslProtocol'] | Should -Be 'Tls13'
             }
+            elseif ($PSVersionTable.PSEdition -ne 'Core') {
+                # Windows PowerShell enforces the range process-wide in Edit-SslVersionSupport, not per request.
+                (Get-SafeguardWebRequestPreference -MinimumTlsVersion '1.3').ContainsKey('SslProtocol') | Should -Be $false
+            }
             else {
                 { Get-SafeguardWebRequestPreference -MinimumTlsVersion '1.3' } | Should -Throw
             }

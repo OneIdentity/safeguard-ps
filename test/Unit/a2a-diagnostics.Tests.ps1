@@ -13,6 +13,19 @@ Describe 'A2A credential diagnostics' {
             $script:ReaderSecret = 'synthetic-reader-secret-DO-NOT-LOG'
             $script:ExpectedBytes = [byte[]]@(0, 255, 128, 13, 10, 65)
             $script:Certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new()
+            # -HttpVersion exists only on PowerShell 7.3+; elsewhere HTTP/1.1 is already the default and nothing is sent.
+            $script:ExpectedHttpVersion = $null
+            if ((Get-Command Invoke-RestMethod).Parameters.ContainsKey('HttpVersion')) { $script:ExpectedHttpVersion = '1.1' }
+            if ($PSVersionTable.PSEdition -ne 'Core' -and -not ([System.Management.Automation.PSTypeName]'SyntheticHttpWebResponse').Type) {
+                # Windows PowerShell reports HTTP errors as WebException with a response that has no public constructor.
+                Add-Type -TypeDefinition @'
+public class SyntheticHttpWebResponse : System.Net.WebResponse
+{
+    public System.Net.HttpStatusCode StatusCode { get; set; }
+    public string StatusDescription { get; set; }
+}
+'@
+            }
         }
 
         AfterAll {
@@ -71,7 +84,7 @@ Describe 'A2A credential diagnostics' {
             $script:Received.Headers.Authorization | Should -BeExactly "A2A $script:ApiKey"
             $script:Received.Method | Should -Be ([Microsoft.PowerShell.Commands.WebRequestMethod]::Get)
             $script:Received.Uri | Should -BeExactly 'https://offline.invalid/service/a2a/v4/Credentials?type=File'
-            $script:Received.HttpVersion | Should -Be '1.1'
+            $script:Received.HttpVersion | Should -Be $script:ExpectedHttpVersion
             $script:Received.UseBasicParsing | Should -BeTrue
             if ($Mode -eq 'thumbprint') {
                 $script:Received.CertificateThumbprint | Should -BeExactly 'synthetic-thumbprint'
@@ -96,7 +109,7 @@ Describe 'A2A credential diagnostics' {
             $script:Received.Uri | Should -BeExactly 'https://offline.invalid/service/a2a/v4/Credentials?type=Password'
             $script:Received.CertificateThumbprint | Should -BeExactly 'synthetic-thumbprint'
             $script:Received.Body | Should -BeNullOrEmpty
-            $script:Received.HttpVersion | Should -Be '1.1'
+            $script:Received.HttpVersion | Should -Be $script:ExpectedHttpVersion
             Should -Invoke Invoke-RestMethod -Times 1 -Exactly
             Should -Invoke Invoke-WebRequest -Times 0 -Exactly
         }
@@ -124,7 +137,7 @@ Describe 'A2A credential diagnostics' {
             Should -ActualValue $script:Received.Body -BeOfType ([byte[]])
             [System.Text.Encoding]::UTF8.GetString($script:Received.Body) |
                 Should -BeExactly (ConvertTo-Json -InputObject $script:NewPassword)
-            $script:Received.HttpVersion | Should -Be '1.1'
+            $script:Received.HttpVersion | Should -Be $script:ExpectedHttpVersion
             if ($Mode -eq 'thumbprint') {
                 $script:Received.CertificateThumbprint | Should -BeExactly 'synthetic-thumbprint'
             } else {
@@ -139,10 +152,17 @@ Describe 'A2A credential diagnostics' {
         ) {
             $failure = {
                 $script:Received = @{ Headers = $Headers.Clone(); Body = $Body }
-                $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::BadRequest)
-                $response.ReasonPhrase = 'Bad Request'
                 $message = "Rejected $script:ApiKey $script:NewPassword"
-                $exception = [Microsoft.PowerShell.Commands.HttpResponseException]::new($message, $response)
+                if ($PSVersionTable.PSEdition -eq 'Core') {
+                    $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::BadRequest)
+                    $response.ReasonPhrase = 'Bad Request'
+                    $exception = [Microsoft.PowerShell.Commands.HttpResponseException]::new($message, $response)
+                } else {
+                    $response = [SyntheticHttpWebResponse]::new()
+                    $response.StatusCode = [System.Net.HttpStatusCode]::BadRequest
+                    $response.StatusDescription = 'Bad Request'
+                    $exception = [System.Net.WebException]::new($message, $null, [System.Net.WebExceptionStatus]::ProtocolError, $response)
+                }
                 $record = [System.Management.Automation.ErrorRecord]::new(
                     $exception, 'SyntheticHttpFailure', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
                 $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new(

@@ -6,10 +6,20 @@ BeforeAll {
 
 Describe 'Complete-SafeguardSpsWelcomeWizard request serialization' {
     BeforeEach {
+        # Windows PowerShell skips verification through a process-wide callback, so start each test without one.
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $null
         InModuleScope sessionapi {
             $script:SetupBody = $null
             $script:SetupReads = 0
+            # Records whether each request skips certificate verification on this edition.
+            $script:CertificateSkips = [System.Collections.Generic.List[bool]]::new()
+            $script:RecordCertificateSkip = {
+                param($SkipCertificateCheck)
+                if ($PSVersionTable.PSEdition -eq 'Core') { $script:CertificateSkips.Add([bool]$SkipCertificateCheck) }
+                else { $script:CertificateSkips.Add($null -ne [System.Net.ServicePointManager]::ServerCertificateValidationCallback) }
+            }
             Mock Invoke-RestMethod {
+                & $script:RecordCertificateSkip $SkipCertificateCheck
                 $script:SetupReads++
                 if ($script:SetupReads -eq 1) {
                     @{ status = 'uninitialized' }
@@ -19,12 +29,24 @@ Describe 'Complete-SafeguardSpsWelcomeWizard request serialization' {
                 }
             } -ParameterFilter { $Method -eq 'GET' }
             Mock Invoke-RestMethod {
+                & $script:RecordCertificateSkip $SkipCertificateCheck
                 $script:SetupBody = $Body
                 @{ status = 'booting' }
             } -ParameterFilter { $Method -eq 'POST' }
             Mock Start-Sleep {}
         }
 
+    }
+
+    AfterEach {
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $null
+    }
+
+    It 'reads the setup status without verifying the self-signed certificate' {
+        InModuleScope sessionapi {
+            Get-SafeguardSpsWelcomeWizardStatus -Appliance '192.0.2.10' | Should -BeExactly 'uninitialized'
+            @($script:CertificateSkips) | Should -Be @($true)
+        }
     }
 
     It 'round-trips special characters with <LineEnding> files, EmptyLicense=<EmptyLicense>, and PollOriginalIp=<PollOriginalIp>' -ForEach @(
@@ -101,6 +123,8 @@ Describe 'Complete-SafeguardSpsWelcomeWizard request serialization' {
             Should -Invoke Invoke-RestMethod -Times $expectedReads -Exactly -ParameterFilter {
                 $Method -eq 'GET' -and $Uri -eq "https://$pollAddress/api/setup"
             }
+            $script:CertificateSkips.Count | Should -Be 3
+            @($script:CertificateSkips | Where-Object { -not $_ }).Count | Should -Be 0
         }
     }
 }
