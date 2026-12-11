@@ -170,7 +170,7 @@
             $before = @(Get-SafeguardAssetPartitionOwner -Insecure $partitionId)
             Test-SgPsAssertThrows "$command rejects a user name in GroupList" {
                 $null = & $command -Insecure $partitionId -UserList $ownerId -GroupList $groupId,$ownerName
-            } -ExpectedMessage "Unable to find user group matching '$ownerName'"
+            } -ExpectedMessage "Unable to find user group named '$ownerName'"
             Test-SgPsAssertThrows "$command rejects an ambiguous user name" {
                 $null = & $command -Insecure $partitionId -UserList $ownerId,$ambiguousName -GroupList $groupId
             } -ExpectedMessage "users matching '$ambiguousName'"
