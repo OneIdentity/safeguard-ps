@@ -159,7 +159,14 @@ PowerShell 7 and are exempt.
 
 ## CI/CD
 
-See `.agents/skills/build-and-release/SKILL.md` for Azure Pipelines job layout, version stamping, signing, publishing targets, and required service connections.
+`build.yml` runs `Build` -> `UnitTest` -> independent `Publish_Windows` / `Publish_Linux`
+stages. Unit tests run on Windows PowerShell 5.1, Windows PowerShell 7, and Linux PowerShell 7,
+with NUnit results published for every leg. Windows PowerShell 7 also reports JaCoCo coverage
+without a percentage threshold. PRs run only Build and UnitTest; publication requires successful
+unit tests and a non-PR build. Publish jobs rebuild on their fresh agents.
+
+See `.agents/skills/build-and-release/SKILL.md` for the stage layout, version stamping, signing,
+publishing targets, and required service connections.
 
 ## Security
 

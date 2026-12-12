@@ -32,6 +32,13 @@ Use `UnitTestHelpers.psm1` to import modules by checkout path, capture `Invoke-S
 calls with strict response routes, and save and restore fake session state. Register the Pester
 `Mock -ModuleName` in the test scope rather than the helper module. See `test/README.md` for an example.
 
+CI runs the runner with `-CI -OutputFormat NUnitXml -ResultPath <file>` in the `UnitTest` stage
+after successful `Build`. The matrix covers Windows PowerShell 5.1, Windows PowerShell 7, and Linux
+PowerShell 7; all three legs publish separate results even after test failures. Only Windows
+PowerShell 7 adds `-CodeCoverage` and publishes JaCoCo coverage, without a percentage threshold.
+Missing reports or failed tests block the non-PR publish stages. PRs never run publication.
+See `.agents/skills/build-and-release/SKILL.md` for stage dependencies and fresh-agent rebuilds.
+
 ## Integration tests
 
 ### Appliance access

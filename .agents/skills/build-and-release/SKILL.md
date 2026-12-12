@@ -36,28 +36,34 @@ It skips docs-only changes under these path exclusions:
 - `samples`
 - `.github`
 
-### Job layout
+### Stage layout
 
-There are four top-level jobs, no YAML `stages:` block:
+`Build` -> `UnitTest` -> independent `Publish_Windows` and `Publish_Linux` stages.
 
-1. `PRValidation_Windows`
-   - condition: `Build.Reason == PullRequest`
-   - agent: `windows-latest`
-   - runs `build-windows-steps.yml`
-2. `PRValidation_Linux`
-   - condition: `Build.Reason == PullRequest`
-   - agent: `ubuntu-latest`
-   - runs `build-linux-steps.yml`
-3. `BuildAndPublish_Windows`
-   - condition: not pull request
-   - agent: `windows-latest`
-   - runs `build-windows-steps.yml`
-   - then signs and publishes the PowerShell module and creates a GitHub release asset
-4. `BuildAndPublish_Linux`
-   - condition: not pull request
-   - agent: `ubuntu-latest`
-   - runs `build-linux-steps.yml`
-   - then pushes Docker images when `shouldPublishDocker` is true
+1. `Build` runs `Build_Windows` on `windows-latest` and `Build_Linux` on
+   `ubuntu-latest`, using the existing build step templates.
+2. `UnitTest` depends on successful `Build`. Its matrix runs the offline
+   `test/Invoke-SafeguardPsUnitTests.ps1` runner under Windows PowerShell 5.1,
+   Windows PowerShell 7, and Linux PowerShell 7. Each leg imports checkout source,
+   uses Pester 5.8.0, and writes a separate NUnit report with `-CI`.
+   `PublishTestResults@2` publishes results even after test failures and fails on
+   failed tests, missing reports, or publication errors.
+   Only Windows PowerShell 7 collects JaCoCo coverage. `UseDotNet@2` supplies the
+   SDK for `PublishCodeCoverageResults@2`; missing coverage fails publication,
+   but no coverage percentage threshold is enforced.
+3. `Publish_Windows` and `Publish_Linux` each depend explicitly on successful
+   `UnitTest` and exclude pull requests. Windows signs the module catalog,
+   publishes to PowerShell Gallery, and creates the GitHub release asset.
+   Linux pushes Docker images only when `shouldPublishDocker` is true.
+
+PRs run only `Build` and `UnitTest`; publication secrets are never requested there.
+Failures or cancellation prevent the publish stages from running.
+
+Each stage uses fresh agents. Publish jobs rerun their existing build templates
+to recreate the installed module/catalog and Docker images before publishing.
+They recompute job-local version variables from the same revision and build ID,
+avoiding module-path and Docker artifact transfer between agents. The published
+package is rebuilt, not a byte-for-byte artifact passed from `Build`.
 
 ### What the step templates actually do
 
@@ -283,7 +289,8 @@ Docker pushes only happen when `shouldPublishDocker` is true, which today means 
 
 ### Operational gotchas
 
-- PRs from forks cannot access secrets, so signing and publish steps only belong in non-PR jobs.
+- PRs from forks cannot access secrets, so signing and publish steps only belong in
+  non-PR publish stages gated on successful unit tests.
 - `install-forpipeline.ps1` always runs strict linting; pipeline failures there are usually real release blockers.
 - If signing fails, check both Key Vault secret retrieval and whether `eSignerCKATool.exe load` populated `Cert:\CurrentUser\My`.
 - If a release version looks wrong, inspect `global-variables.yml`, the incoming Git tag, and the `VersionString`/`PrereleaseSuffix` variables emitted by the versionnumber scripts.
