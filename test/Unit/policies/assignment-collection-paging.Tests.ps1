@@ -1,11 +1,11 @@
-#Requires -Modules @{ ModuleName='Pester'; ModuleVersion='5.0.0' }
+#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
 # Assignment collections page until an empty page; a page that repeats an earlier page must fail
 # instead of looping, while legitimate full and short pages keep their returned order.
 
 Describe 'Assignment collection paging' {
     BeforeAll {
-        $src = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'src'
+        $src = Join-Path $PSScriptRoot '..\..\..\src'
         Import-Module (Join-Path $src 'safeguard-ps.psd1') -Force
         foreach ($module in 'sg-utilities', 'policies') {
             Import-Module (Join-Path $src "$module.psm1")

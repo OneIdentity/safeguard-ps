@@ -19,7 +19,7 @@ safeguard-ps/
 |   |-- signalr-utilities.psm1   # SignalR SSE helpers for event listeners (not exported)
 |   |-- SafeguardLogo.ico        # Module icon for PowerShell Gallery
 |   `-- <feature>.psm1           # Feature modules (assets, users, a2a, policies, etc.)
-|-- test/                         # Integration test framework and suites (requires PS 7)
+|-- test/                         # Offline unit tests and live integration suites
 |-- samples/                      # Example scripts (see samples/README.md)
 |-- docker/                       # Dockerfiles and Docker build/run scripts
 |   |-- Dockerfile_*             # Container definitions (Ubuntu, Alpine, Azure Linux)
@@ -71,14 +71,21 @@ with documented rationale in the script. Do not add new exclusions without justi
 
 ## Testing
 
-Integration tests live under `test/`, require PowerShell 7 and a live Safeguard appliance, and run through `test/Invoke-SafeguardPsTests.ps1`. Use the testing skill for suite selection, environment setup, and debugging details.
+Unit tests in `test/Unit/<module>/` use Pester 5.8.0 and run offline against `src/` on Windows
+PowerShell 5.1 or PowerShell 7. Use `test/Invoke-SafeguardPsUnitTests.ps1` for discovery,
+Pester setup, and reports; add `-Module <module>` to target one or more module folders.
+
+Integration tests in `test/Suites/` require PowerShell 7 and a live Safeguard appliance,
+and run through `test/Invoke-SafeguardPsTests.ps1`.
 
 ```powershell
+./test/Invoke-SafeguardPsUnitTests.ps1
 ./test/Invoke-SafeguardPsTests.ps1 -ListSuites
 ./test/Invoke-SafeguardPsTests.ps1 -Appliance <address> -AdminPassword <password>
 ```
 
-See `.agents/skills/testing-guide/SKILL.md` for the full workflow, optional SPS coverage, and suite-to-module mapping.
+See `.agents/skills/testing-guide/SKILL.md` for the unit and integration workflows, optional SPS
+coverage, and suite-to-module mapping.
 
 ## Code conventions
 
@@ -147,7 +154,8 @@ The `src/` directory **must** remain compatible with Windows PowerShell 5.1:
 - **No non-ASCII characters** in `.ps1`/`.psm1` files -- PS 5.1 reads UTF-8 without BOM
   as Windows-1252, breaking parsing. ASCII only.
 
-The `test/` directory requires PS 7 and is exempt.
+The unit runner and `test/Unit/` must also run on Windows PowerShell 5.1. Integration tests require
+PowerShell 7 and are exempt.
 
 ## CI/CD
 
@@ -176,7 +184,7 @@ Read the `SKILL.md` when your current task matches the trigger.
 
 | Skill | When to read | File |
 |-------|-------------|------|
-| Testing Guide | Running, writing, or debugging integration tests; setting up live test environments | `.agents/skills/testing-guide/SKILL.md` |
+| Testing Guide | Running, writing, or debugging unit and integration tests; setting up live test environments | `.agents/skills/testing-guide/SKILL.md` |
 | API Patterns | Making API calls, using filters/query params, exploring Swagger | `.agents/skills/api-patterns/SKILL.md` |
 | Architecture | Working on module internals, SignalR, dynamic groups, custom scripts | `.agents/skills/architecture/SKILL.md` |
 | Build and Release | Working on Azure Pipelines, version stamping, signing, PowerShell Gallery publication, Docker publishing, or GitHub releases | `.agents/skills/build-and-release/SKILL.md` |

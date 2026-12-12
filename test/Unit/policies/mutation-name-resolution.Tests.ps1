@@ -1,11 +1,11 @@
-#Requires -Modules @{ ModuleName='Pester'; ModuleVersion='5.0.0' }
+#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
 # Named mutation targets and written principals must resolve to one exact (case-insensitive)
 # name match before any write is sent.
 
 Describe 'Mutation name resolution' {
     BeforeAll {
-        $src = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'src'
+        $src = Join-Path $PSScriptRoot '..\..\..\src'
         Import-Module (Join-Path $src 'safeguard-ps.psd1') -Force
         foreach ($module in 'sg-utilities', 'groups', 'entitlements', 'policies', 'assetpartitions') {
             Import-Module (Join-Path $src "$module.psm1")
