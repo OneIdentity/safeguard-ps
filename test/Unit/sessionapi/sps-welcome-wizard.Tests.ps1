@@ -1,7 +1,8 @@
-#Requires -Modules @{ ModuleName='Pester'; ModuleVersion='5.0.0' }
+#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
 BeforeAll {
-    Import-Module (Join-Path $PSScriptRoot '..\..\src\sessionapi.psm1') -Force
+    # Keep the standalone module's aliases out of later manifest imports.
+    Import-Module (Join-Path $PSScriptRoot '..\..\..\src\sessionapi.psm1') -Alias @()
 }
 
 Describe 'Complete-SafeguardSpsWelcomeWizard request serialization' {

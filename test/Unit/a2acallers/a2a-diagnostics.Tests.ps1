@@ -1,8 +1,8 @@
 # Copyright (c) 2026 One Identity LLC. All rights reserved.
-#Requires -Modules @{ ModuleName='Pester'; ModuleVersion='5.0.0' }
+#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
 BeforeDiscovery {
-    Import-Module (Join-Path $PSScriptRoot '..\..\src\a2acallers.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot '..\..\..\src\a2acallers.psm1') -Force
 }
 
 Describe 'A2A credential diagnostics' {

@@ -3,17 +3,40 @@ name: testing-guide
 description: >-
   Use when running tests, writing tests, investigating test failures,
   or setting up a test environment against a live Safeguard appliance.
-  Covers the integration test framework, test runner commands, suite
-  structure, assertion patterns, and module-to-suite mapping.
+  Covers offline Pester unit tests, appliance-backed integration tests, test
+  runner commands, suite structure, assertion patterns, and module-to-suite mapping.
 ---
 
 # Testing Guide
 
-Use this skill when working on safeguard-ps test tasks. The repo has no mock test layer -- meaningful test work requires a live Safeguard appliance, and some session-related coverage also requires an SPS appliance.
+Use offline unit tests for mocked request shapes and isolated module behavior. Use integration tests
+to verify real appliance behavior, including SPS for some session-related coverage.
 
-## Appliance access
+## Running and writing unit tests
 
-Always ask the user for the live environment details before starting test work:
+Unit tests load the module directly from `src/`. No appliance or local safeguard-ps install is needed.
+Run in a fresh Windows PowerShell 5.1 or PowerShell 7 process. The runner installs Pester **5.8.0**
+from PSGallery if missing and imports that exact version.
+
+```powershell
+./test/Invoke-SafeguardPsUnitTests.ps1
+./test/Invoke-SafeguardPsUnitTests.ps1 -Module policies
+./test/Invoke-SafeguardPsUnitTests.ps1 -CI -ResultPath testResults.xml -CodeCoverage
+```
+
+Use `-Path` instead of `-Module` to select individual test files or directories. Place `*.Tests.ps1`
+under `test/Unit/<module>/`, with genuinely cross-module tests in `_common`. Declare
+`#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }` in each unit test file.
+
+Use `UnitTestHelpers.psm1` to import modules by checkout path, capture `Invoke-SafeguardMethod`
+calls with strict response routes, and save and restore fake session state. Register the Pester
+`Mock -ModuleName` in the test scope rather than the helper module. See `test/README.md` for an example.
+
+## Integration tests
+
+### Appliance access
+
+Ask the user for the live environment details before starting integration test work:
 
 1. Appliance address -- IP or hostname
 2. Admin password -- bootstrap default is `Admin123`
@@ -32,7 +55,7 @@ Useful Swagger endpoints once connected:
 - `https://<appliance>/service/notification/swagger`
 - `https://<appliance>/service/event/swagger`
 
-## Connecting to the appliance
+### Connecting to the appliance
 
 Resource Owner Grant (ROG) is disabled by default. For ad-hoc manual connections, use `-Pkce`:
 
@@ -48,9 +71,9 @@ Notes:
 - The test runner handles ROG automatically for the test session and restores the prior state afterward.
 - `-Insecure` is acceptable for local test environments, not production guidance.
 
-## Running the test suite
+### Running integration suites
 
-The repo is a pure PowerShell module, but you must reinstall it from source before testing so stale installed copies do not mask changes.
+Reinstall the module from source before running integration suites so stale installed copies do not mask changes.
 
 ```powershell
 # Reinstall first, then run
@@ -266,9 +289,9 @@ Good mindset:
 3. Verify cleanup removes the object or resets the condition.
 4. Verify failure paths intentionally, not accidentally.
 
-## Quick test-task checklist
+## Quick integration test checklist
 
-Use this short checklist before finishing test work:
+Use this checklist before finishing integration test work:
 
 - Confirm appliance details are available.
 - Reinstall the module before running suites.

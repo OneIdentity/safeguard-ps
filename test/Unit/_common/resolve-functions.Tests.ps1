@@ -1,6 +1,6 @@
-#Requires -Modules @{ ModuleName='Pester'; ModuleVersion='5.0.0' }
+#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
-# Pester 5 tests for Resolve-* functions.
+# Unit tests for Resolve-* functions.
 # Validates that single-result API responses are handled correctly across
 # both PS 5.1 (where PSCustomObject lacks .Count) and PS 7+.
 #
@@ -9,9 +9,7 @@
 # arrays) and verify that resolve functions return the correct ID without throwing.
 
 BeforeAll {
-    $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
-    $script:RepoRoot = Split-Path -Parent $script:RepoRoot
-    $script:SrcDir = Join-Path $script:RepoRoot 'src'
+    $script:SrcDir = Join-Path $PSScriptRoot '..\..\..\src'
     $script:Manifest = Join-Path $script:SrcDir 'safeguard-ps.psd1'
 
     Get-Module safeguard-ps | Remove-Module -Force -ErrorAction SilentlyContinue

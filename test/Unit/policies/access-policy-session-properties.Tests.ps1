@@ -1,7 +1,7 @@
-#Requires -Modules @{ ModuleName='Pester'; ModuleVersion='5.0.0' }
+#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
 BeforeAll {
-    $src = Join-Path $PSScriptRoot '..\..\src'
+    $src = Join-Path $PSScriptRoot '..\..\..\src'
     Import-Module (Join-Path $src 'safeguard-ps.psd1') -Force
     Import-Module (Join-Path $src 'policies.psm1')
 }

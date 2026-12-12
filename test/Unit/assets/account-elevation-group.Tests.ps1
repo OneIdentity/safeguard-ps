@@ -1,20 +1,21 @@
-#Requires -Modules @{ ModuleName='Pester'; ModuleVersion='5.0.0' }
+#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
 BeforeAll {
-    $src = Join-Path $PSScriptRoot '..\..\src'
+    Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'UnitTestHelpers.psm1')
+    $src = Join-Path $PSScriptRoot '..\..\..\src'
     Import-Module (Join-Path $src 'safeguard-ps.psd1') -Force
     Import-Module (Join-Path $src 'assets.psm1')
     Import-Module (Join-Path $src 'assetpartitions.psm1')
-    $script:SavedSession = $global:SafeguardSession
+    $script:SavedSession = Save-SgPsUnitSession
 }
 
 AfterAll {
-    $global:SafeguardSession = $script:SavedSession
+    Restore-SgPsUnitSession -SavedSession $script:SavedSession
 }
 
 Describe 'Account elevation groups validate the persisted parent' {
     BeforeEach {
-        $global:SafeguardSession = $null
+        Set-SgPsUnitSession -Session $null
         $script:Assets = @(
             [pscustomobject]@{ Id = 11; Name = 'asset-a'; AssetPartitionId = 7 }
             [pscustomobject]@{ Id = 22; Name = 'asset-b'; AssetPartitionId = 8 }

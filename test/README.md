@@ -1,17 +1,16 @@
-# safeguard-ps Integration Test Framework
+# safeguard-ps tests
 
-Automated integration tests for the safeguard-ps PowerShell module running against a live
-Safeguard appliance. Tests exercise the exported cmdlets through Setup → Execute → Cleanup
-lifecycle with structured reporting.
+Unit tests run offline against the checkout. Integration tests exercise the exported cmdlets against a
+live Safeguard appliance through a Setup → Execute → Cleanup lifecycle with structured reporting.
 
-## Prerequisites
+## Integration test prerequisites
 
 - **PowerShell 7.x** or later
 - A running **Safeguard appliance** accessible on the network
 - An **admin account** with sufficient privileges (default: `Admin`)
 - Resource owner password grant must be enabled on the appliance
 
-## Quick Start
+## Integration quick start
 
 ```powershell
 # Run all suites
@@ -41,34 +40,66 @@ lifecycle with structured reporting.
     -ReportPath results.json
 ```
 
-## A2A Diagnostic Offline Tests
+## Unit tests
 
-Run the synthetic request-capture tests with PowerShell 7 and Pester 5 or later:
-
-```powershell
-Invoke-Pester -Path .\test\Unit\a2a-diagnostics.Tests.ps1
-```
-
-HTTP calls are stubbed; no appliance or real credentials are used. The tests cover
-File and password retrieval, password updates, and HTTP and transport failures.
-They verify that verbose diagnostics omit authorization values, request bodies,
-and echoed secrets while preserving request data, certificate selection, error
-propagation, and File output as a single byte array.
-
-## Access Policy Schedule Write Tests
-
-Run the offline PUT-capture regressions with PowerShell 7 and Pester 5 or later:
+Use Windows PowerShell 5.1 or PowerShell 7 on Windows or Linux. The runner imports exactly
+**Pester 5.8.0**, installing it from PSGallery for the current user if it is missing. Use a fresh
+`-NoProfile` shell if another Pester version or a live Safeguard session is already loaded. The unit
+tests import directly from `src/`; they do not require a Safeguard module install or an appliance.
 
 ```powershell
-pwsh -NoProfile -Command "Invoke-Pester -Path .\test\Unit\access-policy-schedule-writes.Tests.ps1 -CI"
+# Run every unit test
+.\test\Invoke-SafeguardPsUnitTests.ps1
+
+# Run just the policies folder, or select a specific file
+.\test\Invoke-SafeguardPsUnitTests.ps1 -Module policies
+.\test\Invoke-SafeguardPsUnitTests.ps1 -Path .\test\Unit\policies\access-policy-schedule-writes.Tests.ps1
+
+# Fail the command on a failed run and write NUnit and JaCoCo reports
+.\test\Invoke-SafeguardPsUnitTests.ps1 -CI -ResultPath testResults.xml -CodeCoverage
 ```
 
-These tests use GET-shaped policies containing computed expiry and hourly masks.
-Named edits must omit those computed fields while preserving unbound authorable
-properties. Explicit expiry clears, empty days and false values are checked
-separately; raw-object edits retain caller keys. Payload checks do not establish
-appliance acceptance or precedence between day arrays and backing masks.
+Add new `*.Tests.ps1` files under `test/Unit/<module>/`, using the corresponding `src/*.psm1` base
+name. Use `_common` for genuinely cross-module tests. Specify `-Module _common` to run that folder
+alone; selecting another module does not implicitly include it. Use either `-Module` or `-Path`, not both.
 
+`-ResultPath` defaults to NUnit XML. With only `-OutputFormat`, the runner writes `testResults.xml`
+in that format in the current directory. `-CodeCoverage` writes `coverage.xml` in the current directory
+for `src/*.psm1`; no coverage threshold is enforced.
+
+Each test file declares the exact Pester requirement. Import `UnitTestHelpers.psm1` from the parent
+directory. `Get-SgPsUnitImportPath` supplies the manifest and feature module paths; import them from
+the test scope so Pester can resolve `-ModuleName`. Register the mock in that scope and supply only
+the routes you expect:
+
+```powershell
+BeforeAll {
+    Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'UnitTestHelpers.psm1')
+    $manifest, $policyModule = Get-SgPsUnitImportPath -Module policies
+    Import-Module $manifest -Force
+    Import-Module $policyModule
+}
+
+BeforeEach {
+    $script:RequestMock = New-SgPsUnitRequestMock -Routes @{
+        'Core GET AccessPolicies/123' = { [pscustomobject]@{ Id = 123 } }
+    }
+    Mock Invoke-SafeguardMethod {
+        Invoke-SgPsUnitRequestMock -RequestMock $script:RequestMock -Service $Service `
+            -Method $Method -RelativeUrl $RelativeUrl -Parameters $Parameters -Body $Body
+    } -ModuleName policies
+}
+```
+
+Routes use the key `Service Method RelativeUrl`. Each route script block receives a request object
+with `Service`, `Method`, `RelativeUrl`, `Parameters`, and `Body`. The mock appends it to `.Requests`
+before responding or throwing for an unexpected request. To fake an appliance session, pair
+`Save-SgPsUnitSession` and `Restore-SgPsUnitSession` in setup and cleanup. Use `Set-SgPsUnitSession`
+for synthetic defaults, or pass `-Session` with a custom hashtable or `$null`.
+
+## Live policy and welcome wizard validation
+
+Payload checks do not establish appliance acceptance or precedence between day arrays and backing masks.
 The live `Policies` suite independently reads expiry and all seven daily schedules
 after named edits, unrelated request/session/scope setters, and edits to copies.
 It checks the unchanged source as well as the edited copy. Its password requests
@@ -80,34 +111,10 @@ Approve the appliance, credentials and disposable fixtures before running it:
 pwsh -NoProfile -Command "& .\test\Invoke-SafeguardPsTests.ps1 -Appliance '<approved-lab>' -Suite Policies -TestPrefix '<unique-prefix>' -ReportPath '<report-path>'"
 ```
 
-Persisted session settings are not proof of visible client behavior. Actual SSH/RDP
-sessions require separately approved SPS and managed target fixtures.
-
-## SPS Welcome Wizard Serialization Tests
-
-The welcome wizard request-capture tests run without an appliance using Pester 5
-or later:
-
-```powershell
-Invoke-Pester -Path .\test\Unit\sps-welcome-wizard.Tests.ps1
-```
-
-They verify JSON escaping for file contents and passwords, LF normalization, and
-polling address selection. End-to-end welcome wizard validation requires a
-disposable, uninitialized SPS appliance; do not run setup against an appliance
-whose configuration must be retained.
-
-## Account Elevation-group Offline Tests
-
-Run the request-capture regression tests without an appliance using Pester 5 or later:
-
-```powershell
-Invoke-Pester -Path .\test\Unit\account-elevation-group.Tests.ps1
-```
-
-These cover persisted parent validation for asset/account pairs, account-only calls,
-name and partition resolution, replacement and clearing, preservation of unrelated
-fields, and API error propagation. Mismatched pairs must fail without a PUT.
+Persisted session settings are not proof of visible client behavior. Actual SSH/RDP sessions require
+separately approved SPS and managed target fixtures. End-to-end welcome wizard validation requires
+a disposable, uninitialized SPS appliance; do not run setup against an appliance whose
+configuration must be retained.
 
 ## Assigned-principal and Owner Reporting
 

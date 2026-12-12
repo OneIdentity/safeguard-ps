@@ -1,9 +1,10 @@
-#Requires -Modules @{ ModuleName='Pester'; ModuleVersion='5.0.0' }
+#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
 BeforeAll {
-    $src = Join-Path $PSScriptRoot '..\..\src'
-    Import-Module (Join-Path $src 'safeguard-ps.psd1') -Force
-    Import-Module (Join-Path $src 'policies.psm1')
+    Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'UnitTestHelpers.psm1')
+    $manifest, $policyModule = Get-SgPsUnitImportPath -Module policies
+    Import-Module $manifest -Force
+    Import-Module $policyModule
     $script:Days = @('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
     $script:Masks = @('MonHourly', 'TueHourly', 'WedHourly', 'ThuHourly', 'FriHourly', 'SatHourly', 'SunHourly')
 }
@@ -26,19 +27,25 @@ Describe 'Access policy schedule write payloads' {
             AdditionalProperty = @{ Enabled = $false; Values = @('first', 'second') }
         } | ConvertTo-Json -Depth 100 -Compress
         $script:Captured = $null
-        Mock Invoke-SafeguardMethod { throw "Unexpected request: $Method $RelativeUrl" } -ModuleName policies
+        $script:RequestMock = New-SgPsUnitRequestMock -Routes @{
+            'Core GET AccessPolicies/123' = {
+                $policy = $script:PolicyJson | ConvertFrom-Json
+                # Newer PowerShell JSON readers convert timestamps; the API exposes this field as a string.
+                $policy.ExpirationDate = '2030-06-01T12:00:00-07:00'
+                $policy
+            }
+            'Core PUT AccessPolicies/123' = {
+                param($Request)
+                $script:Captured = $Request.Body | ConvertTo-Json -Depth 100 -Compress | ConvertFrom-Json
+                $script:Captured.ExpirationDate = $Request.Body.ExpirationDate
+                # A write response is deliberately not the captured payload.
+                [pscustomobject]@{ Id = 123 }
+            }
+        }
         Mock Invoke-SafeguardMethod {
-            $policy = $script:PolicyJson | ConvertFrom-Json
-            # Newer PowerShell JSON readers convert timestamps; the API exposes this field as a string.
-            $policy.ExpirationDate = '2030-06-01T12:00:00-07:00'
-            $policy
-        } -ModuleName policies -ParameterFilter { $Method -eq 'GET' -and $RelativeUrl -eq 'AccessPolicies/123' }
-        Mock Invoke-SafeguardMethod {
-            $script:Captured = $Body | ConvertTo-Json -Depth 100 -Compress | ConvertFrom-Json
-            $script:Captured.ExpirationDate = $Body.ExpirationDate
-            # A write response is deliberately not the captured payload.
-            [pscustomobject]@{ Id = 123 }
-        } -ModuleName policies -ParameterFilter { $Method -eq 'PUT' -and $RelativeUrl -eq 'AccessPolicies/123' }
+            Invoke-SgPsUnitRequestMock -RequestMock $script:RequestMock -Service $Service `
+                -Method $Method -RelativeUrl $RelativeUrl -Parameters $Parameters -Body $Body
+        } -ModuleName policies
     }
 
     It 'omits computed fields while preserving every authorable property on an unrelated named edit' {

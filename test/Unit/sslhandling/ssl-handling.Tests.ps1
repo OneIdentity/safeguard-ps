@@ -1,12 +1,8 @@
 # Copyright (c) 2026 One Identity LLC. All rights reserved.
-#
-# Pester unit tests for sslhandling.psm1.
-# Run with: Invoke-Pester -Path test/Unit/ssl-handling.Tests.ps1
+#Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
 BeforeAll {
-    $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
-    $script:RepoRoot = Split-Path -Parent $script:RepoRoot
-    $script:SslModulePath = Join-Path $script:RepoRoot 'src/sslhandling.psm1'
+    $script:SslModulePath = Join-Path $PSScriptRoot '..\..\..\src\sslhandling.psm1'
 
     # Snapshot global state so each test can assert no leakage.
     $script:OriginalGlobalDefaults = @{}
