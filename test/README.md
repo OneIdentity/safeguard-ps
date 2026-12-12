@@ -67,6 +67,13 @@ alone; selecting another module does not implicitly include it. Use either `-Mod
 in that format in the current directory. `-CodeCoverage` writes `coverage.xml` in the current directory
 for `src/*.psm1`; no coverage threshold is enforced.
 
+Azure Pipelines runs the runner in a dedicated `UnitTest` stage after `Build`, with Windows
+PowerShell 5.1, Windows PowerShell 7, and Linux PowerShell 7 matrix legs. Each leg publishes a
+separate NUnit report even when tests fail. Windows PowerShell 7 alone publishes JaCoCo coverage;
+coverage is report-only with no percentage threshold. Failed tests or missing result reports block
+publication. PRs run only Build and UnitTest; the non-PR publish stages depend on successful
+UnitTest and rebuild on fresh agents. See `.agents/skills/build-and-release/SKILL.md` for details.
+
 Each test file declares the exact Pester requirement. Import `UnitTestHelpers.psm1` from the parent
 directory. `Get-SgPsUnitImportPath` supplies the manifest and feature module paths; import them from
 the test scope so Pester can resolve `-ModuleName`. Register the mock in that scope and supply only
