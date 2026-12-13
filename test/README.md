@@ -63,6 +63,23 @@ Add new `*.Tests.ps1` files under `test/Unit/<module>/`, using the corresponding
 name. Use `_common` for genuinely cross-module tests. Specify `-Module _common` to run that folder
 alone; selecting another module does not implicitly include it. Use either `-Module` or `-Path`, not both.
 
+### Contract tests
+
+`test/Unit/_contract/` statically checks every manifest export and `src/` file against the module
+conventions in `AGENTS.md`. Run it with `-Module _contract`. The checks cover:
+
+- manifest files, exports, aliases, duplicate definitions, and unexported `Verb-Safeguard*` functions
+  (`Resolve-Safeguard*` helpers are internal by convention)
+- help synopsis, description, and example
+- approved verbs, the `Safeguard` noun prefix, and singular nouns
+- the ErrorAction/Verbose boilerplate, in `begin{}` for pipeline functions
+- `ConvertTo-Json -Depth 100`
+- ASCII-only source and no PowerShell 7-only syntax
+
+Existing exceptions live in `test/Unit/_contract/ContractAllowlist.psd1`, each with a reason. Fix new
+code rather than adding entries. When you fix an allowlisted violation, remove its entry; stale
+entries fail the tests.
+
 `-ResultPath` defaults to NUnit XML. With only `-OutputFormat`, the runner writes `testResults.xml`
 in that format in the current directory. `-CodeCoverage` writes `coverage.xml` in the current directory
 for `src/*.psm1`; no coverage threshold is enforced.

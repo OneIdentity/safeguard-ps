@@ -75,6 +75,11 @@ Unit tests in `test/Unit/<module>/` use Pester 5.8.0 and run offline against `sr
 PowerShell 5.1 or PowerShell 7. Use `test/Invoke-SafeguardPsUnitTests.ps1` for discovery,
 Pester setup, and reports; add `-Module <module>` to target one or more module folders.
 
+Contract tests in `test/Unit/_contract/` enforce the code conventions below (manifest exports, help,
+naming, boilerplate, JSON depth, ASCII and 5.1 syntax) for every export. Existing exceptions are
+listed with reasons in `test/Unit/_contract/ContractAllowlist.psd1`; new code must comply instead of
+adding entries, and fixed violations must be removed from it.
+
 Integration tests in `test/Suites/` require PowerShell 7 and a live Safeguard appliance,
 and run through `test/Invoke-SafeguardPsTests.ps1`.
 

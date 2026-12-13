@@ -68,7 +68,7 @@ function Invoke-SafeguardA2aMethodWithCertificate
     $local:BodyInternal = $null
     if ($Body)
     {
-        $local:BodyInternal = (ConvertTo-Json -InputObject $Body)
+        $local:BodyInternal = (ConvertTo-Json -InputObject $Body -Depth 100)
         Write-Verbose "---Request Body---"
         Write-Verbose "[omitted]"
     }

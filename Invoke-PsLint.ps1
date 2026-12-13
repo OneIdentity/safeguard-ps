@@ -110,8 +110,9 @@ $excludeRules = @(
     # use $PSBoundParameters which also triggers false positives.
     'PSReviewUnusedParameter'
 
-    # Many cmdlets deal with plural entities (Get-SafeguardAssetAccounts,
-    # Get-SafeguardUsers, etc.) -- singular nouns would be incorrect.
+    # Singular nouns for exported commands are enforced by test/Unit/_contract, which
+    # allowlists published plural names. PSScriptAnalyzer's rule also flags internal
+    # helpers and singular terms such as Sps.
     'PSUseSingularNouns'
 )
 

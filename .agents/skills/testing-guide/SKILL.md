@@ -32,6 +32,12 @@ Use `UnitTestHelpers.psm1` to import modules by checkout path, capture `Invoke-S
 calls with strict response routes, and save and restore fake session state. Register the Pester
 `Mock -ModuleName` in the test scope rather than the helper module. See `test/README.md` for an example.
 
+`test/Unit/_contract/` holds contract tests (`-Module _contract`) that statically check every export
+and `src/` file for manifest consistency, help, naming, boilerplate, `ConvertTo-Json -Depth 100`, and
+5.1-compatible ASCII source. `ContractTestHelpers.psm1` computes violations;
+`ContractAllowlist.psd1` lists accepted existing exceptions with reasons. If a contract fails for new
+code, fix the code. Remove an allowlist entry once its violation is fixed, because stale entries fail.
+
 CI runs the runner with `-CI -OutputFormat NUnitXml -ResultPath <file>` in the `UnitTest` stage
 after successful `Build`. The matrix covers Windows PowerShell 5.1, Windows PowerShell 7, and Linux
 PowerShell 7; all three legs publish separate results even after test failures. Only Windows
