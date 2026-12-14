@@ -1,7 +1,10 @@
 @{
     Name        = "Deleted Objects"
     Description = "Tests get, restore, and purge of soft-deleted assets, accounts, and users plus purge settings"
-    Tags        = @("deleted", "lifecycle")
+    Modules     = @("deleted")
+    SetupModules = @("assets", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

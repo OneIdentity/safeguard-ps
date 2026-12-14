@@ -1,7 +1,10 @@
 @{
     Name        = "Access Policy RDP Application Host"
     Description = "Add/Edit RDP application host asset and login account conveniences with local and directory login accounts"
-    Tags        = @("policies", "access", "sessions", "directory")
+    Modules     = @("policies")
+    SetupModules = @("assets", "directories", "entitlements", "safeguard-ps")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

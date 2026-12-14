@@ -1,7 +1,10 @@
 @{
     Name        = "Directory Account Wrappers"
     Description = "Tests legacy directory account cmdlets: parent IsDirectory validation, enumeration, and object edits"
-    Tags        = @("directories", "accounts")
+    Modules     = @("directories")
+    SetupModules = @("assets", "safeguard-ps")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

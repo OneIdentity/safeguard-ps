@@ -1,7 +1,10 @@
 @{
     Name        = "A2A Registrations"
     Description = "Tests A2A registration CRUD, credential retrieval config, and API keys"
-    Tags        = @("a2a", "security")
+    Modules     = @("a2a")
+    SetupModules = @("assets", "certificates", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

@@ -1,7 +1,10 @@
 @{
     Name        = "Account Discovery"
     Description = "Tests account discovery schedules, rules, asset assignment, and discovered accounts"
-    Tags        = @("discovery", "assets")
+    Modules     = @("discovery")
+    SetupModules = @("assets")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

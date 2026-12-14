@@ -1,7 +1,10 @@
 @{
     Name        = "User Groups"
     Description = "Tests user group CRUD and member management"
-    Tags        = @("groups", "users")
+    Modules     = @("directories", "entitlements", "groups")
+    SetupModules = @("safeguard-ps", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

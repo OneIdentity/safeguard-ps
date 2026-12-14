@@ -1,7 +1,9 @@
 @{
     Name        = "Networking"
     Description = "Tests read-only network interface and DNS suffix queries (no modifications to live appliance)"
-    Tags        = @("networking", "readonly")
+    Modules     = @("networking")
+    Requires    = @()
+    Tags        = @("readonly")
 
     Setup = {
         param($Context)

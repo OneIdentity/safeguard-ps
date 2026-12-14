@@ -1,7 +1,9 @@
 @{
     Name        = "Settings"
     Description = "Tests appliance and core settings read/write operations"
-    Tags        = @("settings", "configuration")
+    Modules     = @("settings", "syslog")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

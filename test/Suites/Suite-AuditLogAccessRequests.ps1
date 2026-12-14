@@ -1,7 +1,9 @@
 @{
     Name        = "AuditLogAccessRequests"
     Description = "Tests access request activity and session audit log drill-down cmdlets"
-    Tags        = @("auditlog", "accessrequests")
+    Modules     = @("auditlog")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

@@ -1,7 +1,9 @@
 @{
     Name        = "Framework Smoke Test"
     Description = "Verifies the test framework itself works end-to-end"
-    Tags        = @("framework", "smoke")
+    Modules     = @("maintenance", "safeguard-ps")
+    Requires    = @()
+    Tags        = @("core-smoke", "readonly")
 
     Setup = {
         param($Context)

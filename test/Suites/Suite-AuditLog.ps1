@@ -1,7 +1,9 @@
 @{
     Name        = "AuditLog"
     Description = "Tests audit log list queries, bug fixes, PlatformScripts, and -Id detail lookups"
-    Tags        = @("auditlog", "core")
+    Modules     = @("auditlog")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

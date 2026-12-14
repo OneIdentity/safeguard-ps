@@ -1,7 +1,10 @@
 @{
     Name        = "Event Listener"
     Description = "Tests Wait-SafeguardEvent SignalR SSE real-time event listening"
-    Tags        = @("events", "signalr", "listener")
+    Modules     = @("events")
+    SetupModules = @("assets")
+    Requires    = @()
+    Tags        = @("signalr")
 
     Setup = {
         param($Context)

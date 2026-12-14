@@ -1,7 +1,9 @@
 @{
     Name        = "Certificates"
     Description = "Tests trusted certificate, SSL certificate, and CSR operations"
-    Tags        = @("certificates", "security")
+    Modules     = @("certificates")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

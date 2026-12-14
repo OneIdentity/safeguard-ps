@@ -1,7 +1,9 @@
 @{
     Name        = "SPS Integration"
     Description = "Tests Safeguard for Privileged Sessions API connectivity and operations"
-    Tags        = @("sps")
+    Modules     = @("sessionapi")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

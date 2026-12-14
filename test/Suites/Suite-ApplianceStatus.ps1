@@ -1,7 +1,9 @@
 @{
     Name        = "Appliance Status"
     Description = "Tests read-only appliance status, version, health, time, name, and state"
-    Tags        = @("appliance", "readonly")
+    Modules     = @("clustering", "maintenance", "safeguard-ps")
+    Requires    = @()
+    Tags        = @("core-smoke", "readonly")
 
     Setup = {
         param($Context)

@@ -1,7 +1,9 @@
 @{
     Name        = "External Federation"
     Description = "Tests SAML provider lifecycle, field projections, and federated user creation"
-    Tags        = @("federation", "users", "core")
+    Modules     = @("federation", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

@@ -1,7 +1,10 @@
 @{
     Name        = "CustomPlatforms"
     Description = "Tests custom platform CRUD, script upload, and editing"
-    Tags        = @("customplatforms", "core")
+    Modules     = @("customplatforms")
+    SetupModules = @("safeguard-ps")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

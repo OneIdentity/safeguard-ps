@@ -2,7 +2,10 @@
 @{
     Name        = "SSL Certificate Assignments"
     Description = "Opt-in HTTPS certificate rotation and verified rollback on the connected lab appliance only"
-    Tags        = @("certificates", "optional", "disruptive")
+    Modules     = @("certificates")
+    SetupModules = @("safeguard-ps")
+    Requires    = @()
+    Tags        = @("optional", "disruptive")
 
     Setup       = {
         param($Context)

@@ -1,7 +1,9 @@
 @{
     Name        = "PKCE Authentication"
     Description = "Tests PKCE non-interactive login and error handling"
-    Tags        = @("auth", "pkce")
+    Modules     = @("safeguard-ps")
+    Requires    = @()
+    Tags        = @("auth")
 
     Setup = {
         param($Context)

@@ -1,7 +1,10 @@
 @{
     Name        = "Asset Account Management"
     Description = "Tests asset account CRUD, password management, enable/disable operations, partition-scoped resolution, and elevation groups"
-    Tags        = @("accounts", "core")
+    Modules     = @("assets")
+    SetupModules = @("assetpartitions", "groups", "passwordprofiles", "safeguard-ps", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

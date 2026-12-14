@@ -1,7 +1,10 @@
 @{
     Name        = "Connect & Core"
     Description = "Tests Connect-Safeguard, Disconnect-Safeguard, Invoke-SafeguardMethod, token status, and logged-in user"
-    Tags        = @("core", "auth")
+    Modules     = @("safeguard-ps")
+    SetupModules = @("certificates", "users")
+    Requires    = @()
+    Tags        = @("core-smoke", "auth")
 
     Setup = {
         param($Context)

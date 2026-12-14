@@ -1,7 +1,10 @@
 @{
     Name        = "Asset Management"
     Description = "Tests asset CRUD, find, edit, and discovery operations"
-    Tags        = @("assets", "core")
+    Modules     = @("assets")
+    SetupModules = @("groups", "safeguard-ps", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

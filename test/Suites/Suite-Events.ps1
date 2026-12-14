@@ -1,7 +1,10 @@
 @{
     Name        = "Events"
     Description = "Tests event names, categories, and event subscription CRUD"
-    Tags        = @("events", "configuration")
+    Modules     = @("events")
+    SetupModules = @("safeguard-ps")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

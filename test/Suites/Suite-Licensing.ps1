@@ -1,7 +1,9 @@
 @{
     Name        = "Licensing"
     Description = "Tests read-only license listing (no install/uninstall on live appliance)"
-    Tags        = @("licensing", "readonly")
+    Modules     = @("licensing")
+    Requires    = @()
+    Tags        = @("readonly")
 
     Setup = {
         param($Context)

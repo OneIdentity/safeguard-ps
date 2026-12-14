@@ -1,7 +1,9 @@
 @{
     Name        = "Messages"
     Description = "Tests daily message and login message get/set operations"
-    Tags        = @("messages", "settings")
+    Modules     = @("settings")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

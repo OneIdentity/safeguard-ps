@@ -1,7 +1,10 @@
 @{
     Name        = "A2A Credentials"
     Description = "Tests A2A credential retrieval via certificate authentication"
-    Tags        = @("a2a", "certificate", "credentials")
+    Modules     = @("a2acallers")
+    SetupModules = @("a2a", "assets", "certificates", "safeguard-ps", "users")
+    Requires    = @()
+    Tags        = @("auth")
 
     Setup = {
         param($Context)
