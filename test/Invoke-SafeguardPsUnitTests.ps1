@@ -10,7 +10,11 @@
 
 .PARAMETER Path
     Run specific .Tests.ps1 files or directories, relative to the caller.
-    Cannot be combined with -Module.
+    Cannot be combined with -Module or -ChangedSince.
+
+.PARAMETER ChangedSince
+    Run unit tests affected by committed changes from the merge base of this Git ref and HEAD.
+    Cannot be combined with -Module or -Path.
 
 .PARAMETER OutputFormat
     Write a test-results report in the specified format. Defaults to NUnitXml
@@ -39,6 +43,10 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'ByPath')]
     [string[]]$Path,
 
+    [Parameter(Mandatory, ParameterSetName = 'ByChange')]
+    [ValidateNotNullOrEmpty()]
+    [string]$ChangedSince,
+
     [ValidateSet('NUnitXml', 'NUnit2.5', 'NUnit3', 'JUnitXml')]
     [string]$OutputFormat = 'NUnitXml',
 
@@ -54,7 +62,30 @@ $unitRoot = Join-Path $PSScriptRoot 'Unit'
 $selection = switch ($PSCmdlet.ParameterSetName) {
     'ByModule' { foreach ($name in $Module) { Join-Path $unitRoot $name } }
     'ByPath' { $Path }
+    'ByChange' {
+        Import-Module (Join-Path $PSScriptRoot 'SafeguardPsTestSelection.psm1')
+        $changedPaths = Get-SgPsTestChangedPath -RepositoryRoot (Split-Path -Parent $PSScriptRoot) -Ref $ChangedSince
+        $change = Get-SgPsTestChange -ChangedPath $changedPaths
+        if ($change.AllUnitTests) {
+            $unitRoot
+        }
+        else {
+            foreach ($name in $change.UnitModules) {
+                $directory = Join-Path $unitRoot $name
+                if ((Test-Path -LiteralPath $directory -PathType Container) -and
+                    (Get-ChildItem -LiteralPath $directory -Recurse -File -Filter '*.Tests.ps1' |
+                        Select-Object -First 1)) {
+                    $directory
+                }
+            }
+        }
+    }
     'All' { $unitRoot }
+}
+
+if ($PSCmdlet.ParameterSetName -eq 'ByChange' -and -not $selection) {
+    Write-Host "No unit tests matched the committed changes since '$ChangedSince'."
+    return
 }
 
 $testPaths = foreach ($entry in $selection) {

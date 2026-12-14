@@ -61,7 +61,8 @@ tests import directly from `src/`; they do not require a Safeguard module instal
 
 Add new `*.Tests.ps1` files under `test/Unit/<module>/`, using the corresponding `src/*.psm1` base
 name. Use `_common` for genuinely cross-module tests. Specify `-Module _common` to run that folder
-alone; selecting another module does not implicitly include it. Use either `-Module` or `-Path`, not both.
+alone; selecting another module does not implicitly include it. Use only one of `-Module`, `-Path`,
+or `-ChangedSince`.
 
 ### Contract tests
 
@@ -326,6 +327,37 @@ inventory, including descriptions, modules, incidental dependencies, tags, and r
 pwsh -NoProfile -File .\test\Invoke-SafeguardPsTests.ps1 -ListSuites
 ```
 
+### Run tests for a change
+
+```powershell
+# Before committing: find and preview tests for known modules
+.\test\Invoke-SafeguardPsUnitTests.ps1 -Module policies
+.\test\Invoke-SafeguardPsTests.ps1 -ListSuites -Module policies
+.\test\Invoke-SafeguardPsTests.ps1 -ListOnly -Module policies
+
+# After committing: preview integration suites and run the affected offline tests
+.\test\Invoke-SafeguardPsTests.ps1 -ListOnly -ChangedSince upstream/main
+.\test\Invoke-SafeguardPsUnitTests.ps1 -ChangedSince upstream/main
+
+# To run the previewed suites, replace -ListOnly with -Appliance
+.\test\Invoke-SafeguardPsTests.ps1 -ChangedSince upstream/main -Appliance <address>
+```
+
+`-ChangedSince` uses the Git merge base of the given ref and `HEAD`. It ignores uncommitted changes
+and works from any directory because it uses the runner's checkout. A feature module selects suites
+that declare it in `Modules` (not `SetupModules`), its unit folder if present, and `_contract`.
+Changes to the root module, shared utilities, manifest, or format file select `core-smoke` plus
+suites declaring the affected module, and all unit tests. Changed suite files select those suites;
+integration framework or runner changes select `core-smoke`. Changed unit files select their
+folders, while the unit runner and shared unit helpers select all unit tests. The selection helper
+is shared by both runners. Docs-only changes select nothing.
+
+Integration selectors combine by intersection: each supplied `-Suite`, `-Module`, `-Tag`, and
+`-ChangedSince` filter must match. Within each list, any value can match. Only `-Suite` and
+`-ExcludeSuite` accept wildcards; exclusions win. `-ListOnly` shows exactly what would run and why,
+including by default. `-ListSuites` without filters shows the full inventory, including optional
+suites.
+
 ### Suite Metadata
 
 `Modules = @("users")` declares primary modules under test, using source file basenames
@@ -350,18 +382,17 @@ Tags describe execution characteristics, not module names. Use `Tags = @()` when
 
 | Tag | Meaning |
 |-----|---------|
-| `core-smoke` | Small, broad baseline for changes to shared modules (`safeguard-ps`, `sg-utilities`, `ps-utilities`, `sslhandling`). |
+| `core-smoke` | Small, broad baseline for changes to shared source modules or the integration framework/runner. |
 | `readonly` | Suite does not intentionally mutate appliance state; runner authentication/setup may still do so. |
-| `optional` | Excluded from default runs; explicitly select with `-Suite` to include. |
-| `disruptive` | May interrupt availability or alter appliance-wide operational state. Does not itself exclude a suite. |
+| `optional` | Excluded unless explicitly selected with `-Suite`, even when a module, tag, or change matches. |
+| `disruptive` | May interrupt availability or alter appliance-wide operational state. Requires `-Suite` or `-IncludeDisruptive`; the latter never opts into `optional`. |
 | `signalr` | Exercises an event listener. |
 | `auth` | Exercises authentication or caller credentials. |
 
 The initial `core-smoke` subset is Connect, ApplianceStatus, DataTypes, ManagementShell,
 and FrameworkSmoke. It covers authentication, basic API and helper behavior, appliance
-health, and command discovery without the large CRUD suites. Timing is not yet measured.
-Tags other than `optional` are descriptive; they do not currently change selection.
-Default full runs retain the same suites and optional exclusions.
+health, and command discovery without the large CRUD suites. Default full runs retain the
+same suite set; the current disruptive suites are also optional.
 
 ### Optional / Conditional Suites
 
