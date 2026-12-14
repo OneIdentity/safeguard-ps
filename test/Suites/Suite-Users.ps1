@@ -1,7 +1,9 @@
 @{
     Name        = "User Management"
     Description = "Tests user CRUD, password, enable/disable, and search operations"
-    Tags        = @("users", "core")
+    Modules     = @("users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

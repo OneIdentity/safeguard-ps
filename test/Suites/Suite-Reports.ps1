@@ -1,7 +1,9 @@
 @{
     Name        = "Reports"
     Description = "Tests report generation cmdlets using -StdOut to avoid file output"
-    Tags        = @("reports", "readonly")
+    Modules     = @("reports")
+    Requires    = @()
+    Tags        = @("readonly")
 
     Setup = {
         param($Context)

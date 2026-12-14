@@ -1,7 +1,9 @@
 @{
     Name        = "Password Profiles"
     Description = "Tests password profile, password rule, check schedule, and change schedule CRUD"
-    Tags        = @("profiles", "passwords")
+    Modules     = @("passwordprofiles", "passwordschedules")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

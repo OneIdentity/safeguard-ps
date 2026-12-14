@@ -1,7 +1,10 @@
 @{
     Name        = "Device Code Authentication"
     Description = "Tests device-code login request, disabled-grant handling, and optional E2E approval"
-    Tags        = @("auth", "device-code")
+    Modules     = @("safeguard-ps")
+    SetupModules = @("settings")
+    Requires    = @()
+    Tags        = @("auth")
 
     Setup = {
         param($Context)

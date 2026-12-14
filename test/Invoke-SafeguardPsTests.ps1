@@ -125,16 +125,20 @@ if ($ListSuites) {
     Write-Host "Available Test Suites:" -ForegroundColor Cyan
     Write-Host ("-" * 60) -ForegroundColor DarkGray
     foreach ($file in $suiteFiles) {
-        $def = & $file.FullName
+        $def = Import-SgPsTestSuite -SuiteFile $file.FullName
         $shortName = $file.BaseName -replace '^Suite-', ''
-        $tags = if ($def.Tags) { "[$($def.Tags -join ', ')]" } else { "" }
+        $tags = "[$($def.Tags -join ', ')]"
         Write-Host "  $($shortName.PadRight(30)) $($def.Name)" -ForegroundColor White
         if ($def.Description) {
             Write-Host "    $($def.Description)" -ForegroundColor DarkGray
         }
-        if ($tags) {
-            Write-Host "    Tags: $tags" -ForegroundColor DarkGray
+        $modules = if ($def.Modules) { $def.Modules -join ', ' } else { "<missing>" }
+        Write-Host "    Modules: [$modules]" -ForegroundColor DarkGray
+        if ($def.SetupModules) {
+            Write-Host "    SetupModules: [$($def.SetupModules -join ', ')]" -ForegroundColor DarkGray
         }
+        Write-Host "    Tags: $tags" -ForegroundColor DarkGray
+        Write-Host "    Requires: [$($def.Requires -join ', ')]" -ForegroundColor DarkGray
     }
     Write-Host ""
     exit 0
@@ -161,7 +165,7 @@ if ($Suite) {
 } else {
     # Default run -- auto-exclude suites tagged "optional"
     $selectedSuites = $selectedSuites | Where-Object {
-        $def = & $_.FullName
+        $def = Import-SgPsTestSuite -SuiteFile $_.FullName
         if ($def.Tags -and ($def.Tags -contains "optional")) {
             Write-Host "  Skipping optional suite: $($_.BaseName -replace '^Suite-', '') (use -Suite to include)" -ForegroundColor DarkYellow
             $false

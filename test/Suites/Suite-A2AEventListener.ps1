@@ -1,7 +1,10 @@
 @{
     Name        = "A2A Event Listener"
     Description = "Tests Wait-SafeguardA2aEvent, Invoke-SafeguardA2aPasswordHandler, and Invoke-SafeguardA2aSshKeyHandler"
-    Tags        = @("a2a", "signalr", "listener", "certificate")
+    Modules     = @("a2acallers")
+    SetupModules = @("a2a", "assets", "certificates", "safeguard-ps", "users")
+    Requires    = @()
+    Tags        = @("auth", "signalr")
 
     Setup = {
         param($Context)

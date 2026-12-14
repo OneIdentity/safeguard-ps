@@ -135,43 +135,23 @@ Default rule: fix the product code first.
 
 ## Module-to-suite mapping
 
-Use this table to choose the smallest suite set that covers the module you are changing.
+Generate the current mapping from suite metadata instead of maintaining a separate table:
 
-| Module | Relevant suites |
-|--------|----------------|
-| `safeguard-ps.psm1` | Connect, CertificateAuthentication, ApplianceStatus, DataTypes, ManagementShell |
-| `users.psm1` | Users |
-| `federation.psm1` | Federation, Users |
-| `assets.psm1` | Assets, AssetAccounts |
-| `assetpartitions.psm1` | AssetPartitions, PasswordProfiles |
-| `a2a.psm1` | A2ARegistrations, A2ACredentials |
-| `policies.psm1` | Policies, PolicyRdpApplicationHost, PolicySessionProperties |
-| `entitlements.psm1` | Entitlements, Policies |
-| `groups.psm1` | UserGroups, AssetGroups, AccountGroups |
-| `tags.psm1` | Tags |
-| `events.psm1` | Events, EventListener |
-| `a2acallers.psm1` | A2ARegistrations, A2ACredentials, A2AEventListener |
-| `certificates.psm1` | Certificates |
-| `reports.psm1` | Reports |
-| `deleted.psm1` | DeletedObjects |
-| `requests.psm1` | AccessRequests |
-| `settings.psm1` | Settings |
-| `networking.psm1` | Networking |
-| `licensing.psm1` | Licensing |
-| `diagnostics.psm1` | Diagnostics |
-| `sessionapi.psm1` | SpsIntegration (requires SPS) |
-| `maintenance.psm1` | BackupRestore (must be explicitly requested) |
-| `customplatforms.psm1` | CustomPlatforms |
-| `discovery.psm1` | AccountDiscovery |
-| `auditlog.psm1` | AuditLog, AuditLogAccessRequests, AuditLogMaintenance, AuditLogObjectChanges, AuditLogPlatformScripts, AuditLogScheduledReports |
-| `reasoncodes.psm1` | ReasonCodes |
-| `runningtasks.psm1` | RunningTasks |
-| `profiles.psm1` | PasswordProfiles |
-| `managementShell.psm1` | ManagementShell |
-| `datatypes.psm1` | DataTypes |
-| `directories.psm1` | Directories (creation; environment variables documented in test/README.md), DirectoryAccounts (directory-account wrappers), UserGroups (directory groups) |
-| `clustering.psm1`, `archives.psm1`, `syslog.psm1`, `starling.psm1`, `service.psm1`, `schedules.psm1` | No dedicated suite -- test manually |
-| `sessionjoin.psm1` | SpsApi (requires SPS) |
+```powershell
+pwsh -NoProfile -File .\test\Invoke-SafeguardPsTests.ps1 -ListSuites
+```
+
+`Modules` lists primary targets as `src/` basenames without `.psm1`; optional `SetupModules`
+lists incidental fixture, cleanup, connection, and raw API dependencies. `Requires` is
+currently empty. Use the listed suite short names with `-Suite` for targeted runs.
+`test/Unit/_common/suite-metadata.Tests.ps1` statically checks every suite's declarations,
+literal Safeguard command ownership, and controlled tags without an appliance.
+The scan cannot infer dynamically constructed commands or raw API endpoint ownership.
+
+See `test/README.md` for the controlled vocabulary (`core-smoke`, `readonly`, `optional`,
+`disruptive`, `signalr`, `auth`). The initial `core-smoke` subset is Connect, ApplianceStatus,
+DataTypes, ManagementShell, and FrameworkSmoke; shared-module changes use this broad baseline.
+Only `optional` currently affects runner selection; all other tags are descriptive.
 
 ## Built-in Admin role limitations
 
@@ -192,7 +172,10 @@ Each suite returns a hashtable with these keys:
 
 - `Name`
 - `Description`
+- `Modules`
+- `Requires`
 - `Tags`
+- `SetupModules` (optional)
 - `Setup`
 - `Execute`
 - `Cleanup`
@@ -210,7 +193,8 @@ Template:
 
 ```powershell
 @{
-    Name = "My Feature"; Description = "Tests for my feature"; Tags = @("myfeature")
+    Name = "My Feature"; Description = "Tests for my feature"
+    Modules = @("assets"); Requires = @(); Tags = @()
     Setup = {
         param($Context)
         $prefix = $Context.TestPrefix

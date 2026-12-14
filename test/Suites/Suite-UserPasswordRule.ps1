@@ -1,7 +1,9 @@
 @{
     Name        = "UserPasswordRule"
     Description = "Tests for user password rule management cmdlets"
-    Tags        = @("userpasswordrule", "settings")
+    Modules     = @("settings")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

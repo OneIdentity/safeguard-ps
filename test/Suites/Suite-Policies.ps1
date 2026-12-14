@@ -1,7 +1,10 @@
 @{
     Name        = "Access Policies"
     Description = "Tests access policy CRUD, scope items, and properties"
-    Tags        = @("policies", "access")
+    Modules     = @("entitlements", "policies", "requests")
+    SetupModules = @("assets", "directories", "groups", "safeguard-ps", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

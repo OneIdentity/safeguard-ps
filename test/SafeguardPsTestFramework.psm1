@@ -653,6 +653,30 @@ function Test-SgPsSkip {
 # Suite Execution
 # ============================================================================
 
+function Import-SgPsTestSuite {
+    <#
+    .SYNOPSIS
+        Load a suite definition and report missing module metadata.
+    .PARAMETER SuiteFile
+        Full path to the suite definition.
+    .EXAMPLE
+        Import-SgPsTestSuite -SuiteFile "C:\Tests\Suite-Users.ps1"
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$SuiteFile
+    )
+
+    $definition = & $SuiteFile
+    if (-not $definition.Modules -or @($definition.Modules |
+            Where-Object { $_ -is [string] -and -not [string]::IsNullOrWhiteSpace($_) }).Count -eq 0) {
+        Write-Warning "Suite '$SuiteFile' is missing Modules metadata."
+    }
+    $definition
+}
+
 function Invoke-SgPsTestSuite {
     <#
     .SYNOPSIS
@@ -684,7 +708,7 @@ function Invoke-SgPsTestSuite {
     if (-not $Context) { $Context = Get-SgPsTestContext }
 
     # Load suite definition
-    $suite = & $SuiteFile
+    $suite = Import-SgPsTestSuite -SuiteFile $SuiteFile
     if (-not $suite -or -not $suite.Name) {
         Write-Host "  ERROR: Invalid suite file: $SuiteFile" -ForegroundColor Red
         return
@@ -1344,6 +1368,7 @@ Export-ModuleMember -Function @(
     'Test-SgPsPagedListComplete'
 
     # Suite execution
+    'Import-SgPsTestSuite'
     'Invoke-SgPsTestSuite'
 
     # Reporting

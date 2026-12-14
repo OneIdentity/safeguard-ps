@@ -1,7 +1,9 @@
 @{
     Name        = "Diagnostics"
     Description = "Tests network diagnostic cmdlets (ping, nslookup, traceroute, netstat, arp)"
-    Tags        = @("diagnostics", "network")
+    Modules     = @("diagnostics")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

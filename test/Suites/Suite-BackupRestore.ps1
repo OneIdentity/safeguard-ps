@@ -1,7 +1,9 @@
 @{
     Name        = "Backup and Restore"
     Description = "Tests backup CRUD and export/import lifecycle (puts appliance in maintenance mode)"
-    Tags        = @("backup", "maintenance", "optional")
+    Modules     = @("maintenance")
+    Requires    = @()
+    Tags        = @("optional", "disruptive")
 
     Setup = {
         param($Context)

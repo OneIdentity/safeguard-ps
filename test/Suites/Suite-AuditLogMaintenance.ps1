@@ -1,7 +1,9 @@
 @{
     Name        = "AuditLogMaintenance"
     Description = "Tests for audit log maintenance configuration, run-now, and signing certificate history cmdlets"
-    Tags        = @("auditlog","maintenance","certificates")
+    Modules     = @("auditlog")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

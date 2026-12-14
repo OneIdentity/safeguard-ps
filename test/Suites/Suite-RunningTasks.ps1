@@ -1,7 +1,10 @@
 @{
     Name        = "RunningTasks"
     Description = "Tests running task list and monitoring operations"
-    Tags        = @("runningtasks", "core")
+    Modules     = @("runningtasks")
+    SetupModules = @("assets")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

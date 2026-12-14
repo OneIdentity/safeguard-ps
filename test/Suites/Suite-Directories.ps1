@@ -1,7 +1,10 @@
 @{
     Name        = "Directory Creation"
     Description = "Tests AD controller selection and AD/LDAP asset names and partitions"
-    Tags        = @("directories", "assets")
+    Modules     = @("directories")
+    SetupModules = @("assetpartitions", "assets")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

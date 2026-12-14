@@ -1,7 +1,10 @@
 @{
     Name        = "Asset Partitions"
     Description = "Tests asset partition CRUD, enter/exit, and owner management"
-    Tags        = @("partitions", "core")
+    Modules     = @("assetpartitions")
+    SetupModules = @("groups", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

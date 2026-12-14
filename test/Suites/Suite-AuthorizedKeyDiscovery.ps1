@@ -1,7 +1,10 @@
 @{
     Name        = "Authorized Key Discovery"
     Description = "Tests Invoke-SafeguardAssetAccountAuthorizedKeyDiscovery, including the SSH key profile prerequisite chain and the live discovery result-retrieval path"
-    Tags        = @("assetaccounts", "sshkeys")
+    Modules     = @("assets", "sshkeyprofiles", "sshkeyschedules")
+    SetupModules = @("safeguard-ps")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

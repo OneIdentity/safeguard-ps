@@ -1,7 +1,9 @@
 @{
     Name        = "Data Types"
     Description = "Tests read-only platform, timezone, transfer protocol, and identity provider type lookups"
-    Tags        = @("datatypes", "readonly")
+    Modules     = @("datatypes")
+    Requires    = @()
+    Tags        = @("core-smoke", "readonly")
 
     Setup = {
         param($Context)

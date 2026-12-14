@@ -1,7 +1,9 @@
 @{
     Name        = "AuditLogScheduledReports"
     Description = "Tests for scheduled audit log report CRUD and execution cmdlets"
-    Tags        = @("auditlog","scheduledreports")
+    Modules     = @("auditlog")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

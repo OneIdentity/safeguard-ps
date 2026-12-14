@@ -1,7 +1,9 @@
 @{
     Name        = "ReasonCodes"
     Description = "Tests reason code CRUD operations"
-    Tags        = @("reasoncodes", "core")
+    Modules     = @("reasoncodes")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

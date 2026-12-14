@@ -1,7 +1,9 @@
 @{
     Name        = "SSH Key Profiles"
     Description = "Tests SSH key profile, check schedule, change schedule, and discovery schedule CRUD"
-    Tags        = @("profiles", "sshkeys")
+    Modules     = @("sshkeyprofiles", "sshkeyschedules")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

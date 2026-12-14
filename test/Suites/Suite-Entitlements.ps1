@@ -1,7 +1,10 @@
 @{
     Name        = "Entitlements"
     Description = "Tests entitlement CRUD and member management"
-    Tags        = @("entitlements", "access")
+    Modules     = @("entitlements")
+    SetupModules = @("groups", "safeguard-ps", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

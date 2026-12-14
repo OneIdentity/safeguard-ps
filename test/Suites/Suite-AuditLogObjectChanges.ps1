@@ -1,7 +1,10 @@
 @{
     Name        = "AuditLogObjectChanges"
     Description = "Tests object change and discovery drill-down audit log cmdlets"
-    Tags        = @("auditlog", "objectchanges", "discovery")
+    Modules     = @("auditlog")
+    SetupModules = @("safeguard-ps")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

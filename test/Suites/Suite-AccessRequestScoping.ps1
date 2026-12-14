@@ -1,7 +1,10 @@
 @{
     Name        = "Access Request Scoping"
     Description = "Tests account and asset scope from a requester's perspective"
-    Tags        = @("requests", "policies", "access")
+    Modules     = @("policies", "requests", "sessionjoin")
+    SetupModules = @("assets", "directories", "entitlements", "safeguard-ps", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

@@ -243,7 +243,9 @@ Each suite file returns a hashtable with `Setup`, `Execute`, and `Cleanup` scrip
 @{
     Name        = "User Management"
     Description = "Tests user CRUD operations"
-    Tags        = @("users", "core")
+    Modules     = @("users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)
@@ -275,7 +277,7 @@ Each suite file returns a hashtable with `Setup`, `Execute`, and `Cleanup` scrip
 ## Writing a New Suite
 
 1. Create `test/Suites/Suite-YourFeature.ps1`
-2. Return a hashtable with `Name`, `Description`, `Tags`, `Setup`, `Execute`, `Cleanup`
+2. Return a hashtable with `Name`, `Description`, `Modules`, `Requires`, `Tags`, `Setup`, `Execute`, `Cleanup`
 3. Use `$Context.TestPrefix` when naming test objects (e.g., `"${prefix}_MyTestAsset"`)
 4. Register cleanup actions immediately after creating objects
 5. Use `Test-SgPsAssert` and friends for assertions in Execute
@@ -317,43 +319,49 @@ Register-SgPsTestCleanup -Description "Delete test user" -Action {
 
 ## Test Suite Inventory
 
-29 suites, 306 tests (298 default + 8 SPS-conditional), plus 6 optional (BackupRestore).
+Suite definitions are the source of truth for module coverage. Generate the current
+inventory, including descriptions, modules, incidental dependencies, tags, and requirements:
 
-| Suite | Tests | Module | Description |
-|-------|-------|--------|-------------|
-| **Framework Smoke Test** | 4 | — | Verifies test framework itself works |
-| **Connect & Core** | 14 | safeguard-ps.psm1 | Connect/Disconnect, tokens, Invoke-SafeguardMethod |
-| **User Management** | 23 | users.psm1 | User CRUD, password, search, qualified names and login/display-name precedence |
-| **External Federation** | 11 | federation.psm1, users.psm1 | SAML provider lifecycle, field projections, federated users |
-| **Data Types** | 8 | safeguard-ps.psm1 | Platforms, timezones, transfer protocols, providers |
-| **Management Shell** | 4 | safeguard-ps.psm1 | Get-SafeguardCommand, Get-SafeguardBanner |
-| **Asset Management** | 11 | assets.psm1 | Asset CRUD, search, edit |
-| **Asset Accounts** | 57 | assets.psm1 | Account CRUD, password, enable/disable, search; partition-scoped account resolution; elevation-group string output, selectors, replacement, clearing, failures, and unrelated-property preservation |
-| **Asset Partitions** | 13 | assetpartitions.psm1 | Partition CRUD, owners, enter/exit context |
-| **Tags** | 14 | tags.psm1 | Tag CRUD, asset/account tagging |
-| **User Groups** | 38 | groups.psm1 | Group CRUD, membership, directory sync options (16 directory-conditional) |
-| **Asset Groups** | 10 | assetgroups.psm1 | Group CRUD, membership |
-| **Account Groups** | 18 | groups.psm1 | Group CRUD, membership, qualified-name validation |
-| **Entitlements** | 17 | entitlements.psm1 | Entitlement CRUD, user/group membership |
-| **Access Policies** | 91 | policies.psm1, entitlements.psm1 | Policy CRUD, scope, request property replacement and PolicyAdmin-only session account resolution, policy copy |
-| **Access Policy RDP Application Host** | 40 | policies.psm1 | Add/Edit RDP application host asset and login account conveniences with local, directory, and Active Directory login accounts, rejection cases, and unrelated-policy preservation (`-Suite PolicyRdpApplicationHost`) |
-| **Access Policy Session Properties** | 64 | policies.psm1 | Complete session and RDP application replacement, convenience precedence, local and directory reference resolution, unrelated-policy preservation, and API validation (`-Suite PolicySessionProperties`) |
-| **Access Requests** | 11 | accessrequests.psm1 | Request lifecycle: create, approve, checkout, close, deny |
-| **Access Request Scoping** | 5 | policies.psm1, requests.psm1 | Requester access for account-scoped password, SSH key, and file requests and asset-scoped linked and policy-specific directory sessions |
-| **Certificates** | 14 | certificates.psm1 | Trusted/SSL certs, CSR lifecycle, audit log signing |
-| **A2A Registrations** | 15 | a2a.psm1 | A2A CRUD, credential retrieval config, API keys |
-| **A2A Credentials** | 5 | a2a.psm1 | PFX cert auth, password retrieval/set, API key secrets |
-| **Settings** | 7 | settings.psm1 | Appliance/core settings read/write/restore |
-| **Events** | 12 | events.psm1 | Event names/categories/properties, subscriptions |
-| **Appliance Status** | 13 | safeguard-ps.psm1 | Status, version, health, time, state, TLS |
-| **Password Profiles** | 22 | assetpartitions.psm1 | Profiles, rules, check/change schedules |
-| **Diagnostics** | 10 | diagnostics.psm1 | Ping, nslookup, traceroute, netstat, ARP, telnet |
-| **Deleted Objects** | 13 | deleted.psm1 | Delete/restore/purge assets, accounts, users; purge settings |
-| **Reports** | 13 | reports.psm1 | All report cmdlets (daily, membership, entitlement, A2A) |
-| **Networking** | 5 | networking.psm1 | Network interfaces, DNS suffix (read-only) |
-| **Licensing** | 3 | licensing.psm1 | License listing (read-only) |
-| **SPS Integration** | 8 | sessionapi.psm1 | SPS connect/disconnect, version, info, firmware (conditional) |
-| **Backup & Restore** | 6 | maintenance.psm1 | Backup CRUD, export/import (optional, tagged) |
+```powershell
+pwsh -NoProfile -File .\test\Invoke-SafeguardPsTests.ps1 -ListSuites
+```
+
+### Suite Metadata
+
+`Modules = @("users")` declares primary modules under test, using source file basenames
+without `.psm1`. Declare multiple modules when a suite tests multiple feature areas.
+`SetupModules = @("assets")` optionally declares incidental fixture, cleanup, connection,
+and raw API dependencies, even when those calls occur inside Execute. Do not promote a
+fixture dependency to a primary target merely because a suite references its cmdlets.
+`Requires = @()` reserves environment capability names; requirements are currently empty
+and do not affect execution.
+
+The runner and framework warn when a suite lacks `Modules`. Offline tests in
+`test/Unit/_common/suite-metadata.Tests.ps1` check all suite declarations against `src/`,
+reject unknown tags, and check literal Safeguard command references against `Modules`
+or `SetupModules`. The AST scan includes nested scriptblocks, module-qualified calls,
+aliases, and exact command-name strings passed to helpers. It does not infer raw API
+endpoint ownership, dynamically constructed names, or transitive calls inside helpers.
+Primary-versus-incidental classification remains an authoring responsibility.
+
+### Controlled Tags
+
+Tags describe execution characteristics, not module names. Use `Tags = @()` when none apply.
+
+| Tag | Meaning |
+|-----|---------|
+| `core-smoke` | Small, broad baseline for changes to shared modules (`safeguard-ps`, `sg-utilities`, `ps-utilities`, `sslhandling`). |
+| `readonly` | Suite does not intentionally mutate appliance state; runner authentication/setup may still do so. |
+| `optional` | Excluded from default runs; explicitly select with `-Suite` to include. |
+| `disruptive` | May interrupt availability or alter appliance-wide operational state. Does not itself exclude a suite. |
+| `signalr` | Exercises an event listener. |
+| `auth` | Exercises authentication or caller credentials. |
+
+The initial `core-smoke` subset is Connect, ApplianceStatus, DataTypes, ManagementShell,
+and FrameworkSmoke. It covers authentication, basic API and helper behavior, appliance
+health, and command discovery without the large CRUD suites. Timing is not yet measured.
+Tags other than `optional` are descriptive; they do not currently change selection.
+Default full runs retain the same suites and optional exclusions.
 
 ### Optional / Conditional Suites
 

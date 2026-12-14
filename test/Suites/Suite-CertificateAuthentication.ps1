@@ -1,7 +1,10 @@
 @{
     Name        = "Certificate Authentication"
     Description = "Tests Connect-Safeguard with -CertificateFile and -CertificatePassword, including Update-SafeguardAccessToken"
-    Tags        = @("auth", "certificate")
+    Modules     = @("safeguard-ps")
+    SetupModules = @("certificates", "users")
+    Requires    = @()
+    Tags        = @("auth")
 
     Setup = {
         param($Context)

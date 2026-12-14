@@ -83,6 +83,13 @@ adding entries, and fixed violations must be removed from it.
 Integration tests in `test/Suites/` require PowerShell 7 and a live Safeguard appliance,
 and run through `test/Invoke-SafeguardPsTests.ps1`.
 
+Every E2E suite declares `Modules` (primary `src/` basenames without `.psm1`),
+`Requires` (currently empty), and controlled `Tags`; optional `SetupModules` lists
+incidental dependencies. `-ListSuites` generates the module-to-suite inventory.
+Offline `test/Unit/_common/suite-metadata.Tests.ps1` checks module names, literal
+Safeguard command ownership, and tags. See `test/README.md` for the vocabulary and
+`core-smoke` subset; only `optional` changes default selection.
+
 ```powershell
 ./test/Invoke-SafeguardPsUnitTests.ps1
 ./test/Invoke-SafeguardPsTests.ps1 -ListSuites

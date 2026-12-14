@@ -1,7 +1,10 @@
 @{
     Name        = "Access Policy Session Properties"
     Description = "Session replacement, RDP overlays and reference resolution, API validation, and Add/Edit compatibility"
-    Tags        = @("policies", "access", "sessions")
+    Modules     = @("policies", "requests")
+    SetupModules = @("assets", "directories", "entitlements", "safeguard-ps", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

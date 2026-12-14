@@ -1,7 +1,9 @@
 @{
     Name        = "Management Shell"
     Description = "Tests Get-SafeguardCommand and Get-SafeguardBanner"
-    Tags        = @("management", "readonly")
+    Modules     = @("managementShell")
+    Requires    = @()
+    Tags        = @("core-smoke", "readonly")
 
     Setup = {
         param($Context)

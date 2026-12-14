@@ -1,7 +1,10 @@
 @{
     Name        = "Access Requests"
     Description = "Tests access request lifecycle: create, approve, checkout password, checkin, close"
-    Tags        = @("requests", "access", "workflow")
+    Modules     = @("requests")
+    SetupModules = @("assets", "entitlements", "policies", "users")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)

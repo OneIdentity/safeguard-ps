@@ -1,7 +1,10 @@
 @{
     Name        = "Tags"
     Description = "Tests tag CRUD and assignment to assets and accounts"
-    Tags        = @("tags", "core")
+    Modules     = @("tags")
+    SetupModules = @("assets")
+    Requires    = @()
+    Tags        = @()
 
     Setup = {
         param($Context)
