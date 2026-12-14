@@ -33,8 +33,23 @@
 .PARAMETER ExcludeSuite
     Skip the specified suite(s) by name. Accepts wildcards.
 
+.PARAMETER Module
+    Select suites declaring any of these primary source module basenames.
+
+.PARAMETER Tag
+    Select suites with any of these tags. Does not opt into optional or disruptive suites.
+
+.PARAMETER ChangedSince
+    Select suites affected by committed changes from the merge base of this Git ref and HEAD.
+
+.PARAMETER IncludeDisruptive
+    Allow filters other than -Suite to select disruptive suites. Optional suites still require -Suite.
+
+.PARAMETER ListOnly
+    Preview the selected suites and their selection reasons without contacting an appliance.
+
 .PARAMETER ListSuites
-    List available test suites without running them.
+    List suite metadata without running tests. Supply filters to narrow the inventory.
 
 .PARAMETER ReportPath
     Optional path to export JSON test report.
@@ -81,6 +96,22 @@ param(
     [string[]]$ExcludeSuite,
 
     [Parameter()]
+    [string[]]$Module,
+
+    [Parameter()]
+    [string[]]$Tag,
+
+    [Parameter()]
+    [ValidateNotNullOrEmpty()]
+    [string]$ChangedSince,
+
+    [Parameter()]
+    [switch]$IncludeDisruptive,
+
+    [Parameter()]
+    [switch]$ListOnly,
+
+    [Parameter()]
     [switch]$ListSuites,
 
     [Parameter()]
@@ -96,6 +127,17 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 }
 
 $ErrorActionPreference = "Continue"
+
+if (-not ($ListOnly -or $ListSuites) -and -not $Appliance) {
+    Write-Error "The -Appliance parameter is required when running tests. Use -ListOnly to preview selection."
+    exit 1
+}
+
+Import-Module (Join-Path $PSScriptRoot 'SafeguardPsTestSelection.psm1') -ErrorAction Stop
+$change = if ($ChangedSince) {
+    $changedPaths = Get-SgPsTestChangedPath -RepositoryRoot (Split-Path -Parent $PSScriptRoot) -Ref $ChangedSince
+    Get-SgPsTestChange -ChangedPath $changedPaths
+}
 
 # Import the framework module
 $frameworkModule = Join-Path $PSScriptRoot "SafeguardPsTestFramework.psm1"
@@ -116,17 +158,52 @@ $suiteFiles = Get-ChildItem -Path $suitesDir -Filter "Suite-*.ps1" | Sort-Object
 
 if ($suiteFiles.Count -eq 0) {
     Write-Warning "No suite files found in $suitesDir"
-    if ($ListSuites) { exit 0 }
+    exit 0
 }
 
-# --- List mode ---
-if ($ListSuites) {
+$filters = @{
+    Suite = $Suite
+    ExcludeSuite = $ExcludeSuite
+    Module = $Module
+    Tag = $Tag
+    Change = $change
+    IncludeDisruptive = $IncludeDisruptive
+}
+$fullInventory = $ListSuites -and -not ($ListOnly -or $Suite -or $ExcludeSuite -or $Module -or
+    $Tag -or $ChangedSince -or $IncludeDisruptive)
+$namesOnly = $Suite -and -not ($Module -or $Tag -or $ChangedSince)
+
+if ($ListSuites -and -not $ListOnly) {
     Write-Host ""
     Write-Host "Available Test Suites:" -ForegroundColor Cyan
     Write-Host ("-" * 60) -ForegroundColor DarkGray
-    foreach ($file in $suiteFiles) {
+}
+
+$selectedSuites = @(foreach ($file in $suiteFiles) {
+    $shortName = $file.BaseName -replace '^Suite-', ''
+    if ($namesOnly) {
+        $reason = Get-SgPsSuiteSelectionReason -Name $shortName @filters
+        if (-not $reason) { continue }
+    }
+
+    if (-not $namesOnly -or ($ListSuites -and -not $ListOnly)) {
         $def = Import-SgPsTestSuite -SuiteFile $file.FullName
-        $shortName = $file.BaseName -replace '^Suite-', ''
+    }
+    if (-not ($fullInventory -or $namesOnly)) {
+        $reason = Get-SgPsSuiteSelectionReason -Name $shortName -Modules $def.Modules -Tags $def.Tags @filters
+        if (-not $reason) {
+            if (-not ($ListOnly -or $ListSuites -or $Suite -or $Module -or $Tag -or $ChangedSince) -and
+                'optional' -in $def.Tags) {
+                Write-Host "  Skipping optional suite: $shortName (use -Suite to include)" -ForegroundColor DarkYellow
+            }
+            continue
+        }
+    }
+
+    if ($ListOnly) {
+        Write-Host "  ${shortName}: $reason"
+    }
+    elseif ($ListSuites) {
         $tags = "[$($def.Tags -join ', ')]"
         Write-Host "  $($shortName.PadRight(30)) $($def.Name)" -ForegroundColor White
         if ($def.Description) {
@@ -140,55 +217,15 @@ if ($ListSuites) {
         Write-Host "    Tags: $tags" -ForegroundColor DarkGray
         Write-Host "    Requires: [$($def.Requires -join ', ')]" -ForegroundColor DarkGray
     }
-    Write-Host ""
-    exit 0
-}
+    $file
+})
 
-# --- Run mode: Appliance is required ---
-if (-not $Appliance) {
-    Write-Error "The -Appliance parameter is required when running tests. Use -ListSuites to see available suites."
-    exit 1
-}
-
-# Filter suites
-$selectedSuites = $suiteFiles
-if ($Suite) {
-    # Explicit selection -- include exactly what was requested (even optional suites)
-    $selectedSuites = $selectedSuites | Where-Object {
-        $shortName = $_.BaseName -replace '^Suite-', ''
-        $matched = $false
-        foreach ($pattern in $Suite) {
-            if ($shortName -like $pattern) { $matched = $true; break }
-        }
-        $matched
-    }
-} else {
-    # Default run -- auto-exclude suites tagged "optional"
-    $selectedSuites = $selectedSuites | Where-Object {
-        $def = Import-SgPsTestSuite -SuiteFile $_.FullName
-        if ($def.Tags -and ($def.Tags -contains "optional")) {
-            Write-Host "  Skipping optional suite: $($_.BaseName -replace '^Suite-', '') (use -Suite to include)" -ForegroundColor DarkYellow
-            $false
-        } else {
-            $true
-        }
-    }
-}
-if ($ExcludeSuite) {
-    $selectedSuites = $selectedSuites | Where-Object {
-        $shortName = $_.BaseName -replace '^Suite-', ''
-        $excluded = $false
-        foreach ($pattern in $ExcludeSuite) {
-            if ($shortName -like $pattern) { $excluded = $true; break }
-        }
-        -not $excluded
-    }
-}
-
-if (-not $selectedSuites -or @($selectedSuites).Count -eq 0) {
+if ($selectedSuites.Count -eq 0) {
     Write-Warning "No suites matched the specified filters."
     exit 0
 }
+
+if ($ListOnly -or $ListSuites) { exit 0 }
 
 # --- Initialize ---
 Write-Host ""

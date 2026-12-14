@@ -74,6 +74,7 @@ with documented rationale in the script. Do not add new exclusions without justi
 Unit tests in `test/Unit/<module>/` use Pester 5.8.0 and run offline against `src/` on Windows
 PowerShell 5.1 or PowerShell 7. Use `test/Invoke-SafeguardPsUnitTests.ps1` for discovery,
 Pester setup, and reports; add `-Module <module>` to target one or more module folders.
+Use `-ChangedSince <gitref>` to select affected unit tests from committed changes.
 
 Contract tests in `test/Unit/_contract/` enforce the code conventions below (manifest exports, help,
 naming, boilerplate, JSON depth, ASCII and 5.1 syntax) for every export. Existing exceptions are
@@ -88,11 +89,14 @@ Every E2E suite declares `Modules` (primary `src/` basenames without `.psm1`),
 incidental dependencies. `-ListSuites` generates the module-to-suite inventory.
 Offline `test/Unit/_common/suite-metadata.Tests.ps1` checks module names, literal
 Safeguard command ownership, and tags. See `test/README.md` for the vocabulary and
-`core-smoke` subset; only `optional` changes default selection.
+`core-smoke` subset. Preview targeted E2E runs without an appliance with `-ListOnly`
+and `-Module`, `-Tag`, or `-ChangedSince <gitref>`. Optional suites require `-Suite`;
+other disruptive suites require `-Suite` or `-IncludeDisruptive`.
 
 ```powershell
 ./test/Invoke-SafeguardPsUnitTests.ps1
 ./test/Invoke-SafeguardPsTests.ps1 -ListSuites
+./test/Invoke-SafeguardPsTests.ps1 -ListOnly -ChangedSince upstream/main
 ./test/Invoke-SafeguardPsTests.ps1 -Appliance <address> -AdminPassword <password>
 ```
 

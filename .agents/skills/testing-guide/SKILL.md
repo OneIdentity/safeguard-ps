@@ -143,7 +143,7 @@ pwsh -NoProfile -File .\test\Invoke-SafeguardPsTests.ps1 -ListSuites
 
 `Modules` lists primary targets as `src/` basenames without `.psm1`; optional `SetupModules`
 lists incidental fixture, cleanup, connection, and raw API dependencies. `Requires` is
-currently empty. Use the listed suite short names with `-Suite` for targeted runs.
+currently empty. Use suite short names with `-Suite`, or exact module names with `-Module`.
 `test/Unit/_common/suite-metadata.Tests.ps1` statically checks every suite's declarations,
 literal Safeguard command ownership, and controlled tags without an appliance.
 The scan cannot infer dynamically constructed commands or raw API endpoint ownership.
@@ -151,7 +151,22 @@ The scan cannot infer dynamically constructed commands or raw API endpoint owner
 See `test/README.md` for the controlled vocabulary (`core-smoke`, `readonly`, `optional`,
 `disruptive`, `signalr`, `auth`). The initial `core-smoke` subset is Connect, ApplianceStatus,
 DataTypes, ManagementShell, and FrameworkSmoke; shared-module changes use this broad baseline.
-Only `optional` currently affects runner selection; all other tags are descriptive.
+
+For changes not yet committed, select known module names with `-Module` on either runner.
+For committed changes, preview integration selection before using a live appliance:
+
+```powershell
+.\test\Invoke-SafeguardPsTests.ps1 -ListOnly -ChangedSince upstream/main
+.\test\Invoke-SafeguardPsUnitTests.ps1 -ChangedSince upstream/main
+```
+
+The comparison uses committed changes from the merge base to `HEAD`. A feature module
+selects suites declaring it in `Modules`, plus its offline unit folder (if present) and
+`_contract`. Shared source changes add `core-smoke` and run all unit tests; suite-file
+changes select their suites; integration framework changes select core smoke; docs-only
+changes select nothing. Combine integration selectors to narrow a run, and use
+`-ExcludeSuite` to veto a match. Only `-Suite` opts into optional suites. A disruptive
+suite also needs explicit `-Suite` selection or `-IncludeDisruptive`.
 
 ## Built-in Admin role limitations
 
