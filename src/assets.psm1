@@ -2182,6 +2182,11 @@ Create a representation of an account on a managed asset.  Accounts passwords ca
 be managed, and Safeguard can be configured to check and change those passwords.
 Policy can be created to allow access to passwords and sessions based on those passwords.
 
+Accounts can be created from individual parameters (-ParentAsset, -NewAccountName,
+and optional properties such as -IsApplicationAccount and -AccountNamespace), or
+from a complete account object with -AccountObject, which supports every writable
+property accepted by the API, such as PasswordProfile and RequestProperties.
+
 .PARAMETER Appliance
 IP address or hostname of a Safeguard appliance.
 
@@ -2200,7 +2205,8 @@ An integer containing the asset partition ID to create the new asset account in.
 (If specified, this will override the AssetPartition parameter)
 
 .PARAMETER ParentAsset
-An integer containing the ID of the asset to get accounts from or a string containing the name.
+An integer containing the ID of the asset to create the account on or a string containing
+the name or network address.
 Required (position 0) when creating from attributes; optional and named-only with -AccountObject.
 
 .PARAMETER NewAccountName
@@ -2224,7 +2230,9 @@ can only be set at creation time; it cannot be changed later with
 Edit-SafeguardAssetAccount.  The asset's platform governs whether it applies:
 platforms whose PasswordFeatureProperties.SupportsApiKeyApplicationAccounts is
 false store the account with IsApplicationAccount false.  Platforms that support
-API keys do not necessarily require this classification.
+API keys do not necessarily require this classification.  To check an asset's
+platform, use:
+(Get-SafeguardPlatform (Get-SafeguardAsset <asset>).PlatformId).PasswordFeatureProperties.SupportsApiKeyApplicationAccounts
 
 .PARAMETER AccountNamespace
 A string containing the platform-specific namespace of the account.  Only sent
@@ -2252,6 +2260,9 @@ The parent asset is taken from -ParentAsset and/or the object's Asset property
 (Asset.Id, else Asset.Name, else Asset.NetworkAddress).  At least one must be
 supplied; if both are supplied they must resolve to the same asset, otherwise
 an error is thrown before anything is created.
+
+Unlike attribute creation, no DomainName default is applied for directory assets;
+include DomainName in the object when the directory requires it.
 
 .INPUTS
 None.

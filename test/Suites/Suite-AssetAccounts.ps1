@@ -1,6 +1,6 @@
 @{
     Name        = "Asset Account Management"
-    Description = "Tests asset account CRUD, password management, enable/disable operations, partition-scoped resolution, and elevation groups"
+    Description = "Tests asset account CRUD, application classification, namespaces, object-based creation, password management, enable/disable operations, partition-scoped resolution, and elevation groups"
     Modules     = @("assets")
     SetupModules = @("assetpartitions", "groups", "passwordprofiles", "safeguard-ps", "users")
     Requires    = @()
@@ -111,7 +111,8 @@
         # Kubernetes Secrets (569) and SPP Accounts (571) are built-in platforms that use AccountNamespace;
         # the API exposes no capability flag for namespace usage.
         $createAccountNames = @("AppClass", "OrdClass", "NsK8s", "NsK8sDefault", "NsSpp", "NsSppMissing",
-            "ObjParent", "ObjByName", "ObjFull", "ObjTemplate", "ObjMismatch", "ObjNoParent", "Positional", "AppSupported", "OrdSupported") |
+            "ObjParent", "ObjByName", "ObjFull", "ObjTemplate", "ObjMismatch", "ObjNoParent", "Positional", "AppSupported", "OrdSupported",
+            "AppSupportedObj", "ObjByAddress", "ObjAppUnsupported", "ObjMismatchName") |
             ForEach-Object { "${prefix}_C_$_" }
         $Context.SuiteData["CreateAccountNames"] = $createAccountNames
         foreach ($name in $createAccountNames) { Remove-SgPsStaleTestObject -Collection "AssetAccounts" -Name $name }
@@ -758,15 +759,12 @@
             $readback.Name -eq "${prefix}_C_OrdClass" -and $readback.IsApplicationAccount -eq $false
         }
 
-        # Starling Connect platforms need a connector registration, so they are not used as fixtures.
+        # Starling Connect platforms need a connector registration, so the suite does not create them.
+        # SGPS_APIKEY_ASSET opts in to an existing asset on such a platform instead.
         $supporting = @(Invoke-SafeguardMethod -Insecure Core GET Platforms -Parameters @{
             filter = "PasswordFeatureProperties.SupportsApiKeyApplicationAccounts eq true and PlatformFamily ne 'StarlingConnect'" } |
             Where-Object { $null -ne $_.Id })
-        if ($supporting.Count -eq 0) {
-            Test-SgPsSkip "Application and ordinary accounts on a platform supporting API-key application accounts" `
-                "No non-Starling platform reports PasswordFeatureProperties.SupportsApiKeyApplicationAccounts"
-        }
-        else {
+        if ($supporting.Count -gt 0) {
             Test-SgPsAssert "Application and ordinary accounts on a platform supporting API-key application accounts" {
                 $platform = $supporting[0]
                 $asset = New-SafeguardAsset -Insecure -DisplayName "${prefix}_C_AssetAppSupported" -Platform $platform.Id `
@@ -776,6 +774,49 @@
                 $ord = & $newTracked @{ ParentAsset = $asset.Id; NewAccountName = "${prefix}_C_OrdSupported" }
                 (Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($app.Id)").IsApplicationAccount -eq $true -and
                     (Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($ord.Id)").IsApplicationAccount -eq $false
+            }
+        }
+        elseif (-not $env:SGPS_APIKEY_ASSET) {
+            Test-SgPsSkip "Application accounts on a platform supporting API-key application accounts" `
+                "No creatable supporting platform; set SGPS_APIKEY_ASSET to an existing supporting asset"
+        }
+        else {
+            $apiKeyAsset = Get-SafeguardAsset -Insecure $env:SGPS_APIKEY_ASSET
+            $apiKeyAssetBefore = $apiKeyAsset | ConvertTo-Json -Depth 100 -Compress
+            Test-SgPsAssert "SGPS_APIKEY_ASSET platform reports API-key application account support" {
+                (Invoke-SafeguardMethod -Insecure Core GET "Platforms/$($apiKeyAsset.PlatformId)").PasswordFeatureProperties.SupportsApiKeyApplicationAccounts -eq $true
+            }
+            Test-SgPsAssert "Named -IsApplicationAccount creates an application account on a supporting platform" {
+                $created = & $newTracked @{ ParentAsset = $apiKeyAsset.Id; NewAccountName = "${prefix}_C_AppSupported"; IsApplicationAccount = $true }
+                $r = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+                $r.Asset.Id -eq $apiKeyAsset.Id -and $r.IsApplicationAccount -eq $true
+            }
+            Test-SgPsAssert "AccountObject IsApplicationAccount creates an application account on a supporting platform" {
+                $created = & $newTracked @{ AccountObject = @{ Name = "${prefix}_C_AppSupportedObj"; IsApplicationAccount = $true
+                    Asset = @{ Name = $apiKeyAsset.Name } } }
+                $r = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+                $r.Asset.Id -eq $apiKeyAsset.Id -and $r.IsApplicationAccount -eq $true
+            }
+            # Directory-backed platforms only accept ordinary accounts that exist remotely, so the name is supplied
+            $ordName = $env:SGPS_APIKEY_ORDINARY_ACCOUNT
+            if (-not $ordName) {
+                Test-SgPsSkip "Ordinary account on a supporting platform" "Set SGPS_APIKEY_ORDINARY_ACCOUNT to enable"
+            }
+            elseif (@(Invoke-SafeguardMethod -Insecure Core GET AssetAccounts -Parameters @{
+                    filter = "Asset.Id eq $($apiKeyAsset.Id) and Name eq '$ordName'"; fields = "Id" } | Where-Object { $null -ne $_.Id }).Count -gt 0) {
+                Test-SgPsSkip "Ordinary account on a supporting platform" "Account '$ordName' already exists on the asset"
+            }
+            else {
+                Test-SgPsAssert "Ordinary account on a supporting platform is not an application account" {
+                    $splat = @{ ParentAsset = $apiKeyAsset.Id; NewAccountName = $ordName }
+                    if ($env:SGPS_APIKEY_ORDINARY_DOMAIN) { $splat.DomainName = $env:SGPS_APIKEY_ORDINARY_DOMAIN }
+                    $created = & $newTracked $splat
+                    $r = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+                    $r.Asset.Id -eq $apiKeyAsset.Id -and $r.IsApplicationAccount -eq $false
+                }
+            }
+            Test-SgPsAssert "SGPS_APIKEY_ASSET asset record is unchanged" {
+                (Get-SafeguardAsset -Insecure $apiKeyAsset.Id | ConvertTo-Json -Depth 100 -Compress) -ceq $apiKeyAssetBefore
             }
         }
 
@@ -867,11 +908,29 @@
                 ($template | ConvertTo-Json -Depth 100 -Compress) -ceq $templateJson
         }
 
+        Test-SgPsAssert "AccountObject creation resolves Asset.NetworkAddress" {
+            $created = & $newTracked @{ AccountObject = @{ Name = "${prefix}_C_ObjByAddress"; Asset = @{ NetworkAddress = $otherAsset.NetworkAddress } } }
+            (Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)").Asset.Id -eq $otherAsset.Id
+        }
+
+        Test-SgPsAssert "AccountObject IsApplicationAccount true is normalized to false on a platform without the capability" {
+            $created = & $newTracked @{ ParentAsset = $otherAsset.Id; AccountObject = @{ Name = "${prefix}_C_ObjAppUnsupported"; IsApplicationAccount = $true } }
+            $r = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
+            $r.Asset.Id -eq $otherAsset.Id -and $r.IsApplicationAccount -eq $false
+        }
+
         Test-SgPsAssertThrows "AccountObject creation rejects a parent that differs from the object's Asset" {
             & $newTracked @{ ParentAsset = $assetId; AccountObject = @{ Name = "${prefix}_C_ObjMismatch"; Asset = @{ Id = $otherAsset.Id } } }
         } -ExpectedMessage "does not match"
         Test-SgPsAssert "Mismatched parent created no account" {
             (& $countAccountsNamed "${prefix}_C_ObjMismatch") -eq 0
+        }
+
+        Test-SgPsAssertThrows "AccountObject creation rejects a parent name that differs from the object's Asset name" {
+            & $newTracked @{ ParentAsset = $k8sAsset.Name; AccountObject = @{ Name = "${prefix}_C_ObjMismatchName"; Asset = @{ Name = $otherAsset.Name } } }
+        } -ExpectedMessage "does not match"
+        Test-SgPsAssert "Mismatched parent name created no account" {
+            (& $countAccountsNamed "${prefix}_C_ObjMismatchName") -eq 0
         }
 
         Test-SgPsAssertThrows "AccountObject creation requires a parent asset" {
