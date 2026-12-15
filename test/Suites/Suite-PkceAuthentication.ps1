@@ -3,7 +3,7 @@
     Description = "Tests PKCE non-interactive login and error handling"
     Modules     = @("safeguard-ps")
     Requires    = @()
-    Tags        = @("auth")
+    Tags        = @("readonly", "auth")
 
     Setup = {
         param($Context)

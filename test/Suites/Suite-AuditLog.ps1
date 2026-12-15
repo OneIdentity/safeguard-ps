@@ -3,7 +3,7 @@
     Description = "Tests audit log list queries, bug fixes, PlatformScripts, and -Id detail lookups"
     Modules     = @("auditlog")
     Requires    = @()
-    Tags        = @()
+    Tags        = @("readonly")
 
     Setup = {
         param($Context)

@@ -89,8 +89,10 @@ parameters override environment variables, which override file settings.
 Every E2E suite declares `Modules` (primary `src/` basenames without `.psm1`),
 `Requires` (whole-suite environment capabilities), and controlled `Tags`; optional `SetupModules` lists
 incidental dependencies. `-ListSuites` generates the module-to-suite inventory.
+Fixtures shared by several suites live in helper modules beside them in `test/Suites/`
+(for example `PolicyTestHelpers.psm1`).
 Offline `test/Unit/_common/suite-metadata.Tests.ps1` checks module names, literal
-Safeguard command ownership, capability names, and tags. Read settings from
+Safeguard command ownership (including named suite helper modules), capability names, and tags. Read settings from
 `$Context.Environment` and use `Test-SgPsRequires` for per-test checks. See `test/README.md` for the vocabulary and
 `core-smoke` subset. Preview targeted E2E runs without an appliance with `-ListOnly`
 and `-Module`, `-Tag`, or `-ChangedSince <gitref>`. Both listings flag missing whole-suite

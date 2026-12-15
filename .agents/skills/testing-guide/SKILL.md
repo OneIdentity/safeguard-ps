@@ -152,7 +152,8 @@ lists capabilities needed by the entire suite, such as `Sps`; both listing modes
 missing whole-suite requirements without connecting. Use suite short names with `-Suite`,
 or exact module names with `-Module`.
 `test/Unit/_common/suite-metadata.Tests.ps1` statically checks every suite's declarations,
-literal Safeguard command ownership, and controlled tags without an appliance.
+literal Safeguard command ownership (including in suite helper modules the suite names), and
+controlled tags without an appliance.
 The scan cannot infer dynamically constructed commands or raw API endpoint ownership.
 
 See `test/README.md` for the controlled vocabulary (`core-smoke`, `readonly`, `optional`,
@@ -170,7 +171,8 @@ For committed changes, preview integration selection before using a live applian
 The comparison uses committed changes from the merge base to `HEAD`. A feature module
 selects suites declaring it in `Modules`, plus its offline unit folder (if present) and
 `_contract`. Shared source changes add `core-smoke` and run all unit tests; suite-file
-changes select their suites; integration framework and environment changes select core smoke
+changes select their suites; a suite helper module in `test/Suites/` selects the suites that
+name it; integration framework and environment changes select core smoke
 (environment changes also select `_common` unit tests); docs-only
 changes select nothing. Combine integration selectors to narrow a run, and use
 `-ExcludeSuite` to veto a match. Only `-Suite` opts into optional suites. A disruptive
@@ -212,6 +214,10 @@ Authoring rules:
   `-TestName` to record skips for the dependent tests.
 - Register cleanup immediately after creating each object.
 - Pre-clean stale objects in `Setup` with `Remove-SgPsStaleTestObject`.
+- Share fixtures across suites through a helper module in `test/Suites/` (for example
+  `PolicyTestHelpers.psm1`) imported by path; see "Shared Suite Helpers" in `test/README.md`.
+- Keep each suite focused on one module or feature area; split a suite when most of it tests a
+  different module than its name suggests.
 - Prefer existing Safeguard cmdlets over raw `Invoke-SafeguardMethod` in tests.
 - See `test/README.md` for the full framework API.
 

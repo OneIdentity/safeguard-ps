@@ -3,7 +3,7 @@
     Description = "Tests platform script change audit log cmdlet"
     Modules     = @("auditlog")
     Requires    = @()
-    Tags        = @()
+    Tags        = @("readonly")
 
     Setup = {
         param($Context)

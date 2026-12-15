@@ -3,7 +3,7 @@
     Description = "Tests access request activity and session audit log drill-down cmdlets"
     Modules     = @("auditlog")
     Requires    = @()
-    Tags        = @()
+    Tags        = @("readonly")
 
     Setup = {
         param($Context)

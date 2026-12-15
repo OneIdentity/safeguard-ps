@@ -145,7 +145,7 @@ $environment = Import-SgPsTestEnvironment @environmentArgs
 Import-Module (Join-Path $PSScriptRoot 'SafeguardPsTestSelection.psm1') -ErrorAction Stop
 $change = if ($ChangedSince) {
     $changedPaths = Get-SgPsTestChangedPath -RepositoryRoot (Split-Path -Parent $PSScriptRoot) -Ref $ChangedSince
-    Get-SgPsTestChange -ChangedPath $changedPaths
+    Get-SgPsTestChange -ChangedPath $changedPaths -SuiteRoot (Join-Path $PSScriptRoot 'Suites')
 }
 
 # Import the framework module

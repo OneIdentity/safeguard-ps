@@ -120,4 +120,18 @@ Describe 'Static suite command scanning' {
         $suite.Metadata.ContainsKey('Modules') | Should -BeFalse
         $suite.Calls.Command | Should -Contain 'Get-SafeguardUser'
     }
+
+    It 'Includes command references from a suite helper module the suite names' {
+        $root = Join-Path $TestDrive 'HelperSuites'
+        New-Item -ItemType Directory -Path $root | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'Fixtures.psm1') -Value 'function New-Fixture { New-SafeguardAsset }'
+        Set-Content -LiteralPath (Join-Path $root 'Suite-WithHelper.ps1') -Value @(
+            '@{ Name = "Helper"; Modules = @("users"); Requires = @(); Tags = @()'
+            '    Execute = { Import-Module (Join-Path $PSScriptRoot "Fixtures.psm1"); Get-SafeguardUser } }'
+        )
+        $suite = Get-SgPsSuiteMetadataInventory -Path $root
+        $suite.Helpers | Should -Be 'Fixtures.psm1'
+        $suite.Calls.Command -join ',' | Should -Be 'Get-SafeguardUser,New-SafeguardAsset'
+        ($suite.Calls | Where-Object Command -eq 'New-SafeguardAsset').Modules | Should -Contain 'assets'
+    }
 }
