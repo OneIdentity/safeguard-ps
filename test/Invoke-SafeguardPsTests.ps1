@@ -26,6 +26,11 @@
 .PARAMETER SpsPassword
     SPS admin password. Required if SpsAppliance is specified.
 
+.PARAMETER EnvironmentFile
+    PowerShell data file with test environment settings. Defaults to TestEnvironment.psd1
+    alongside this script if present. Explicit parameters override environment variables,
+    which override file settings.
+
 .PARAMETER Suite
     Run only the specified suite(s) by name. Accepts wildcards.
     Example: -Suite "Connect","Users"
@@ -46,10 +51,10 @@
     Allow filters other than -Suite to select disruptive suites. Optional suites still require -Suite.
 
 .PARAMETER ListOnly
-    Preview the selected suites and their selection reasons without contacting an appliance.
+    Preview the selected suites, selection reasons, and missing suite requirements without connecting.
 
 .PARAMETER ListSuites
-    List suite metadata without running tests. Supply filters to narrow the inventory.
+    List suite metadata and missing suite requirements without connecting. Supply filters to narrow the inventory.
 
 .PARAMETER ReportPath
     Optional path to export JSON test report.
@@ -75,16 +80,16 @@ param(
     [string]$Appliance,
 
     [Parameter()]
-    [string]$AdminUserName = "Admin",
+    [string]$AdminUserName,
 
     [Parameter()]
-    [string]$AdminPassword = "Admin123",
+    [string]$AdminPassword,
 
     [Parameter()]
     [string]$SpsAppliance,
 
     [Parameter()]
-    [string]$SpsUser = "admin",
+    [string]$SpsUser,
 
     [Parameter()]
     [string]$SpsPassword,
@@ -118,7 +123,11 @@ param(
     [string]$ReportPath,
 
     [Parameter()]
-    [string]$TestPrefix = "SgPsTest"
+    [string]$TestPrefix = "SgPsTest",
+
+    [Parameter()]
+    [ValidateNotNullOrEmpty()]
+    [string]$EnvironmentFile
 )
 
 if ($PSVersionTable.PSVersion.Major -lt 7) {
@@ -128,10 +137,10 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 
 $ErrorActionPreference = "Continue"
 
-if (-not ($ListOnly -or $ListSuites) -and -not $Appliance) {
-    Write-Error "The -Appliance parameter is required when running tests. Use -ListOnly to preview selection."
-    exit 1
-}
+Import-Module (Join-Path $PSScriptRoot 'SafeguardPsTestEnvironment.psm1') -ErrorAction Stop
+$environmentArgs = @{ RunnerParameters = $PSBoundParameters }
+if ($PSBoundParameters.ContainsKey('EnvironmentFile')) { $environmentArgs.EnvironmentFile = $EnvironmentFile }
+$environment = Import-SgPsTestEnvironment @environmentArgs
 
 Import-Module (Join-Path $PSScriptRoot 'SafeguardPsTestSelection.psm1') -ErrorAction Stop
 $change = if ($ChangedSince) {
@@ -186,9 +195,7 @@ $selectedSuites = @(foreach ($file in $suiteFiles) {
         if (-not $reason) { continue }
     }
 
-    if (-not $namesOnly -or ($ListSuites -and -not $ListOnly)) {
-        $def = Import-SgPsTestSuite -SuiteFile $file.FullName
-    }
+    $def = Import-SgPsTestSuite -SuiteFile $file.FullName
     if (-not ($fullInventory -or $namesOnly)) {
         $reason = Get-SgPsSuiteSelectionReason -Name $shortName -Modules $def.Modules -Tags $def.Tags @filters
         if (-not $reason) {
@@ -200,8 +207,10 @@ $selectedSuites = @(foreach ($file in $suiteFiles) {
         }
     }
 
+    $skipReason = Get-SgPsMissingEnvironmentReason -Environment $environment -Capability $def.Requires
     if ($ListOnly) {
-        Write-Host "  ${shortName}: $reason"
+        $status = if ($skipReason) { "$reason; would skip: $skipReason" } else { $reason }
+        Write-Host "  ${shortName}: $status"
     }
     elseif ($ListSuites) {
         $tags = "[$($def.Tags -join ', ')]"
@@ -216,8 +225,9 @@ $selectedSuites = @(foreach ($file in $suiteFiles) {
         }
         Write-Host "    Tags: $tags" -ForegroundColor DarkGray
         Write-Host "    Requires: [$($def.Requires -join ', ')]" -ForegroundColor DarkGray
+        if ($skipReason) { Write-Host "    Would skip: $skipReason" -ForegroundColor DarkYellow }
     }
-    $file
+    [pscustomobject]@{ File = $file; SkipReason = $skipReason }
 })
 
 if ($selectedSuites.Count -eq 0) {
@@ -227,23 +237,29 @@ if ($selectedSuites.Count -eq 0) {
 
 if ($ListOnly -or $ListSuites) { exit 0 }
 
+$context = New-SgPsTestContext -Environment $environment -TestPrefix $TestPrefix
+if (-not ($selectedSuites | Where-Object { -not $_.SkipReason })) {
+    foreach ($entry in $selectedSuites) {
+        Invoke-SgPsTestSuite -SuiteFile $entry.File.FullName -Context $context
+    }
+    Write-SgPsTestReport -Context $context | Out-Null
+    if ($ReportPath) { Export-SgPsTestReport -OutputPath $ReportPath -Context $context }
+    exit 0
+}
+
+if ([string]::IsNullOrWhiteSpace($context.Appliance)) {
+    Write-Error "Set the test appliance using -Appliance, SGPS_APPLIANCE, or Appliance.Address in the environment file."
+    exit 1
+}
+
 # --- Initialize ---
 Write-Host ""
 Write-Host ("=" * 66) -ForegroundColor Cyan
 Write-Host "  safeguard-ps Integration Tests" -ForegroundColor Cyan
 Write-Host ("=" * 66) -ForegroundColor Cyan
-Write-Host "  Appliance:  $Appliance" -ForegroundColor White
+Write-Host "  Appliance:  $($context.Appliance)" -ForegroundColor White
 Write-Host "  Suites:     $(@($selectedSuites).Count) selected" -ForegroundColor White
 Write-Host ("=" * 66) -ForegroundColor Cyan
-
-$context = New-SgPsTestContext `
-    -Appliance $Appliance `
-    -AdminUserName $AdminUserName `
-    -AdminPassword $AdminPassword `
-    -SpsAppliance $SpsAppliance `
-    -SpsUser $SpsUser `
-    -SpsPassword $SpsPassword `
-    -TestPrefix $TestPrefix
 
 # --- Import safeguard-ps module ---
 Write-Host ""
@@ -355,8 +371,8 @@ catch {
 }
 
 # --- Run suites ---
-foreach ($suiteFile in $selectedSuites) {
-    Invoke-SgPsTestSuite -SuiteFile $suiteFile.FullName -Context $context
+foreach ($entry in $selectedSuites) {
+    Invoke-SgPsTestSuite -SuiteFile $entry.File.FullName -Context $context
 }
 
 # --- Report ---

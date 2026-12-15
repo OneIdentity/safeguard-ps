@@ -287,13 +287,9 @@
 
         # -- Optional true E2E: scripted local/no-MFA approval ----------------------------
         # Opt-in only -- scripted no-human device approval is net-new and brittle. Enable it
-        # with SGPS_DEVICECODE_E2E and a local, no-MFA admin. Any failure degrades to a skip
+        # with DeviceCode.Enabled and a local, no-MFA admin. Any failure degrades to a skip
         # so the guaranteed baseline coverage above always stands.
-        if (-not $env:SGPS_DEVICECODE_E2E) {
-            Test-SgPsSkip "Device-code scripted approval E2E" `
-                "Opt-in only; set SGPS_DEVICECODE_E2E=1 (local provider, no MFA) to exercise scripted approval"
-        }
-        else {
+        if (Test-SgPsRequires -Capability DeviceCode -Context $Context -TestName "Device-code scripted approval E2E") {
             $e2eToken = $null
             $e2eError = $null
             try {

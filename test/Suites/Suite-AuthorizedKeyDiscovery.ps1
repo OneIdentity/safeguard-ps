@@ -36,14 +36,14 @@
         $Context.SuiteData["ProfileName"] = $profileName
 
         # The live discovery test needs an account on a reachable, discovery-capable asset.
-        # That cannot be provisioned generically, so resolve it from an environment variable
-        # (SGPS_KEYDISCOVERY_ACCOUNT, an account Id or name) or auto-detect an account that
+        # That cannot be provisioned generically, so resolve KeyDiscoveryTarget.Account
+        # (an account ID or name) or auto-detect an account that
         # already has discovered SSH keys recorded. When neither is available, skip the live
         # portion rather than fail.
         $Context.SuiteData["TargetAccountId"] = $null
         $Context.SuiteData["TargetAccount"] = $null
         try {
-            $target = $env:SGPS_KEYDISCOVERY_ACCOUNT
+            $target = $Context.Environment.KeyDiscoveryTarget.Account
             $acct = $null
             if ($target) {
                 if ($target -match '^\d+$') {
@@ -174,8 +174,8 @@
             }
         }
         else {
-            Test-SgPsSkip "Discovery returns the keys recorded on the account" "No reachable discovery target (set SGPS_KEYDISCOVERY_ACCOUNT)"
-            Test-SgPsSkip "Discovery accepts the account from the pipeline" "No reachable discovery target (set SGPS_KEYDISCOVERY_ACCOUNT)"
+            Test-SgPsSkip "Discovery returns the keys recorded on the account" "No reachable discovery target (see KeyDiscoveryTarget.Account)"
+            Test-SgPsSkip "Discovery accepts the account from the pipeline" "No reachable discovery target (see KeyDiscoveryTarget.Account)"
         }
     }
 

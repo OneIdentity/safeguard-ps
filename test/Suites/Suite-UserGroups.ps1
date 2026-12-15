@@ -230,22 +230,18 @@
             "Entitlement member expansion reports synchronized directory group users",
             "Existing directory users are unchanged"
         )
-        $dirSetting = $env:SGPS_USERGROUP_DIRECTORY
-        $dirGroupName = $env:SGPS_USERGROUP_DIRECTORYGROUP
-        $dirDomain = $env:SGPS_USERGROUP_DOMAIN
+        if (-not (Test-SgPsRequires -Capability DirectoryGroup -Context $Context -TestName $directoryNames)) { return }
+        $dirSetting = $Context.Environment.DirectoryGroup.Directory
+        $dirGroupName = $Context.Environment.DirectoryGroup.Group
+        $dirDomain = $Context.Environment.DirectoryGroup.Domain
         $directory = $null
         $skipReason = $null
-        if (-not $dirSetting -or -not $dirGroupName) {
-            $skipReason = "No test directory group (set SGPS_USERGROUP_DIRECTORY and SGPS_USERGROUP_DIRECTORYGROUP)"
+        try { $directory = Get-SafeguardDirectoryIdentityProvider -Insecure $dirSetting } catch { $directory = $null }
+        if (-not $directory) {
+            $skipReason = "Directory identity provider '$dirSetting' not found"
         }
-        else {
-            try { $directory = Get-SafeguardDirectoryIdentityProvider -Insecure $dirSetting } catch { $directory = $null }
-            if (-not $directory) {
-                $skipReason = "Directory identity provider '$dirSetting' not found"
-            }
-            elseif (@(Get-SafeguardUserGroup -Insecure | Where-Object { $_.Name -eq $dirGroupName -and $_.DirectoryProperties.DirectoryId -eq $directory.Id })) {
-                $skipReason = "Directory group '$dirGroupName' is already a Safeguard user group; refusing to modify it"
-            }
+        elseif (@(Get-SafeguardUserGroup -Insecure | Where-Object { $_.Name -eq $dirGroupName -and $_.DirectoryProperties.DirectoryId -eq $directory.Id })) {
+            $skipReason = "Directory group '$dirGroupName' is already a Safeguard user group; refusing to modify it"
         }
 
         if ($skipReason) {

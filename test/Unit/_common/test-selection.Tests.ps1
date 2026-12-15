@@ -48,6 +48,13 @@ Describe 'Changed paths to test targets' {
         $change.AllUnitTests | Should -Be $Unit
     }
 
+    It 'selects core smoke and the environment unit tests for environment infrastructure changes' {
+        $change = Get-SgPsTestChange @('test/SafeguardPsTestEnvironment.psm1', 'test/TestEnvironment.example.psd1')
+        $change.CoreSmoke | Should -BeTrue
+        $change.AllUnitTests | Should -BeFalse
+        $change.UnitModules | Should -Be '_common'
+    }
+
     It 'does not fall back to a full run for docs-only changes' {
         $change = Get-SgPsTestChange @('README.md', 'test/Unit/assets/README.md')
         $change.Modules.Count | Should -Be 0

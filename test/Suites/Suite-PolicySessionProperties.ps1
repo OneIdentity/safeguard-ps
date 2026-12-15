@@ -281,9 +281,10 @@
             $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
             $updated.InvalidConnectionPolicy -eq $true -and $read.InvalidConnectionPolicy -eq $true
         }
-        if ($env:SGPS_POLICY_SESSION_TARGET -and $env:SGPS_POLICY_SESSION_ACCOUNT) {
+        if (Test-SgPsRequires -Capability SessionTarget -Context $Context -TestName "Advanced target session launch") {
+            $sessionTarget = $Context.Environment.SessionTarget
             Test-SgPsAssert "Advanced connection references support an actual SSH target session" {
-                $target = Get-SafeguardPolicyAccount -Insecure -AssetToGet $env:SGPS_POLICY_SESSION_TARGET -AccountToGet $env:SGPS_POLICY_SESSION_ACCOUNT
+                $target = Get-SafeguardPolicyAccount -Insecure -AssetToGet $sessionTarget.Asset -AccountToGet $sessionTarget.Account
                 $sshConnection = Invoke-SafeguardMethod -Insecure Core GET "Cluster/SessionModules/ConnectionPolicies" |
                     Where-Object { $_.Protocol -eq "Ssh" -and -not $_.IsPolicyDisabled -and $_.PolicyCapabilities -contains "SppInitiated" } |
                     Select-Object -First 1
@@ -305,7 +306,7 @@
                 $request = New-SafeguardAccessRequest @userConnection -AssetToUse $target.Asset.Id -AccountToUse $target.Id -AccessRequestType Ssh -AllFields -NoClipboard
                 try {
                     $url = Get-SafeguardAccessRequestSshUrl @userConnection $request.Id
-                    $python = if ($env:SGPS_POLICY_SESSION_PYTHON) { $env:SGPS_POLICY_SESSION_PYTHON } else { "python" }
+                    $python = $sessionTarget.Python
                     $clientScript = Join-Path $PSScriptRoot "..\TestData\PolicySshSession.py"
                     # Pass ticket-bearing data over stdin, never process arguments or logs.
                     $output = @{ ConnectionUri = $url } | ConvertTo-Json -Depth 100 -Compress | & $python $clientScript 2>&1
@@ -322,8 +323,6 @@
                     if ($closed.State -in @("PendingApproval", "RequestAvailable", "SessionInitialized")) { throw "SSH request was not closed" }
                 }
             }
-        } else {
-            Test-SgPsSkip "Advanced target session launch" "Set SGPS_POLICY_SESSION_TARGET and SGPS_POLICY_SESSION_ACCOUNT to an authorized provisioned SSH target/account"
         }
 
         function Get-NonSessionConfiguration([int]$PolicyId) {
