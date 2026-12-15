@@ -2,37 +2,19 @@
     Name        = "SPS Integration"
     Description = "Tests Safeguard for Privileged Sessions API connectivity and operations"
     Modules     = @("sessionapi")
-    Requires    = @()
+    Requires    = @("Sps")
     Tags        = @()
 
     Setup = {
         param($Context)
 
-        if (-not (Test-SgPsSpsConfigured)) {
-            $Context.SuiteData["Skipped"] = $true
-            return
-        }
-
-        # Connect to SPS
-        $secPassword = ConvertTo-SecureString $Context.SpsPassword -AsPlainText -Force
-        Connect-SafeguardSps $Context.SpsAppliance $Context.SpsUser -Password $secPassword -Insecure
+        $sps = $Context.Environment.Sps
+        $secPassword = ConvertTo-SecureString $sps.Password -AsPlainText -Force
+        Connect-SafeguardSps $sps.Address $sps.User -Password $secPassword -Insecure
     }
 
     Execute = {
         param($Context)
-
-        if ($Context.SuiteData["Skipped"]) {
-            Test-SgPsSkip "Connect-SafeguardSps connects to SPS" "SPS appliance not configured"
-            Test-SgPsSkip "Get-SafeguardSpsVersion returns version" "SPS appliance not configured"
-            Test-SgPsSkip "Get-SafeguardSpsInfo returns info" "SPS appliance not configured"
-            Test-SgPsSkip "Invoke-SafeguardSpsMethod GET firmware slots" "SPS appliance not configured"
-            Test-SgPsSkip "Get-SafeguardSpsFirmwareSlot returns slots" "SPS appliance not configured"
-            Test-SgPsSkip "Invoke-SafeguardSpsMethod GET configuration endpoint" "SPS appliance not configured"
-            Test-SgPsSkip "Get-SafeguardSpsLoginMethod lists methods" "SPS appliance not configured"
-            Test-SgPsSkip "SPS SemanticError message includes validation details" "SPS appliance not configured"
-            Test-SgPsSkip "Disconnect-SafeguardSps disconnects" "SPS appliance not configured"
-            return
-        }
 
         # --- Connect-SafeguardSps ---
         Test-SgPsAssert "Connect-SafeguardSps connects to SPS" {
@@ -72,7 +54,7 @@
 
         # --- Get-SafeguardSpsLoginMethod (pre-login discovery, needs explicit params) ---
         Test-SgPsAssert "Get-SafeguardSpsLoginMethod lists methods" {
-            $methods = Get-SafeguardSpsLoginMethod $Context.SpsAppliance -Insecure
+            $methods = Get-SafeguardSpsLoginMethod $Context.Environment.Sps.Address -Insecure
             $null -ne $methods
         }
 
@@ -139,8 +121,6 @@
     Cleanup = {
         param($Context)
 
-        if (-not $Context.SuiteData["Skipped"]) {
-            try { Disconnect-SafeguardSps } catch {}
-        }
+        try { Disconnect-SafeguardSps } catch {}
     }
 }

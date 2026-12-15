@@ -7,6 +7,9 @@ BeforeDiscovery {
 
 BeforeAll {
     $sourceRoot = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))) 'src'
+    $testRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    Import-Module (Join-Path $testRoot 'SafeguardPsTestEnvironment.psm1')
+    $script:Capabilities = @(Get-SgPsEnvironmentCapability)
     $script:ModuleNames = @(Get-ChildItem -LiteralPath $sourceRoot -Filter '*.psm1' |
         ForEach-Object BaseName)
     $script:TagNames = @('core-smoke', 'readonly', 'optional', 'disruptive', 'signalr', 'auth')
@@ -18,7 +21,10 @@ Describe 'E2E suite metadata' {
         $Suite.Metadata.ContainsKey('Modules') | Should -BeTrue
         $Suite.Metadata.Modules.Count | Should -BeGreaterThan 0
         $Suite.Metadata.ContainsKey('Requires') | Should -BeTrue
-        $Suite.Metadata.Requires | Should -BeNullOrEmpty
+        foreach ($capability in $Suite.Metadata.Requires) {
+            $capability | Should -BeIn $script:Capabilities
+        }
+        @($Suite.Metadata.Requires | Sort-Object -Unique).Count | Should -Be $Suite.Metadata.Requires.Count
         $Suite.Metadata.ContainsKey('Tags') | Should -BeTrue
         foreach ($tag in $Suite.Metadata.Tags) {
             $tag | Should -BeIn $script:TagNames

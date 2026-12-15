@@ -760,7 +760,8 @@
         }
 
         # Starling Connect platforms need a connector registration, so the suite does not create them.
-        # SGPS_APIKEY_ASSET opts in to an existing asset on such a platform instead.
+        # ApiKeyTarget.Asset opts in to an existing asset on such a platform instead.
+        $apiKeyTarget = $Context.Environment.ApiKeyTarget
         $supporting = @(Invoke-SafeguardMethod -Insecure Core GET Platforms -Parameters @{
             filter = "PasswordFeatureProperties.SupportsApiKeyApplicationAccounts eq true and PlatformFamily ne 'StarlingConnect'" } |
             Where-Object { $null -ne $_.Id })
@@ -776,14 +777,11 @@
                     (Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($ord.Id)").IsApplicationAccount -eq $false
             }
         }
-        elseif (-not $env:SGPS_APIKEY_ASSET) {
-            Test-SgPsSkip "Application accounts on a platform supporting API-key application accounts" `
-                "No creatable supporting platform; set SGPS_APIKEY_ASSET to an existing supporting asset"
-        }
-        else {
-            $apiKeyAsset = Get-SafeguardAsset -Insecure $env:SGPS_APIKEY_ASSET
+        elseif (Test-SgPsRequires -Capability ApiKeyTarget -Context $Context `
+                -TestName "Application accounts on a platform supporting API-key application accounts") {
+            $apiKeyAsset = Get-SafeguardAsset -Insecure $apiKeyTarget.Asset
             $apiKeyAssetBefore = $apiKeyAsset | ConvertTo-Json -Depth 100 -Compress
-            Test-SgPsAssert "SGPS_APIKEY_ASSET platform reports API-key application account support" {
+            Test-SgPsAssert "Configured asset platform reports API-key application account support" {
                 (Invoke-SafeguardMethod -Insecure Core GET "Platforms/$($apiKeyAsset.PlatformId)").PasswordFeatureProperties.SupportsApiKeyApplicationAccounts -eq $true
             }
             Test-SgPsAssert "Named -IsApplicationAccount creates an application account on a supporting platform" {
@@ -798,9 +796,9 @@
                 $r.Asset.Id -eq $apiKeyAsset.Id -and $r.IsApplicationAccount -eq $true
             }
             # Directory-backed platforms only accept ordinary accounts that exist remotely, so the name is supplied
-            $ordName = $env:SGPS_APIKEY_ORDINARY_ACCOUNT
+            $ordName = $apiKeyTarget.OrdinaryAccount
             if (-not $ordName) {
-                Test-SgPsSkip "Ordinary account on a supporting platform" "Set SGPS_APIKEY_ORDINARY_ACCOUNT to enable"
+                Test-SgPsSkip "Ordinary account on a supporting platform" "Set ApiKeyTarget.OrdinaryAccount to enable"
             }
             elseif (@(Invoke-SafeguardMethod -Insecure Core GET AssetAccounts -Parameters @{
                     filter = "Asset.Id eq $($apiKeyAsset.Id) and Name eq '$ordName'"; fields = "Id" } | Where-Object { $null -ne $_.Id }).Count -gt 0) {
@@ -809,13 +807,13 @@
             else {
                 Test-SgPsAssert "Ordinary account on a supporting platform is not an application account" {
                     $splat = @{ ParentAsset = $apiKeyAsset.Id; NewAccountName = $ordName }
-                    if ($env:SGPS_APIKEY_ORDINARY_DOMAIN) { $splat.DomainName = $env:SGPS_APIKEY_ORDINARY_DOMAIN }
+                    if ($apiKeyTarget.OrdinaryDomain) { $splat.DomainName = $apiKeyTarget.OrdinaryDomain }
                     $created = & $newTracked $splat
                     $r = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($created.Id)"
                     $r.Asset.Id -eq $apiKeyAsset.Id -and $r.IsApplicationAccount -eq $false
                 }
             }
-            Test-SgPsAssert "SGPS_APIKEY_ASSET asset record is unchanged" {
+            Test-SgPsAssert "Configured asset record is unchanged" {
                 (Get-SafeguardAsset -Insecure $apiKeyAsset.Id | ConvertTo-Json -Depth 100 -Compress) -ceq $apiKeyAssetBefore
             }
         }

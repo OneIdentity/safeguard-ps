@@ -40,6 +40,48 @@ live Safeguard appliance through a Setup → Execute → Cleanup lifecycle with 
     -ReportPath results.json
 ```
 
+## Running the full regression locally
+
+Copy `test/TestEnvironment.example.psd1` to `test/TestEnvironment.psd1` and fill in
+`Appliance.Address`, bootstrap credentials (if different from the defaults), and the sections
+for the lab fixtures you want to exercise. Then run from the repository root:
+
+```powershell
+.\test\Invoke-SafeguardPsTests.ps1 -ListOnly
+.\test\Invoke-SafeguardPsTests.ps1
+```
+
+Use `-EnvironmentFile <path>` to select a different data file. The default file is located
+next to the runner, independent of the working directory. `-ListOnly` previews the current
+selection, and `-ListSuites` shows the inventory; both flag suites that cannot run because
+environment settings are missing. Neither connects. A missing whole-suite requirement
+produces one skip in the report; mixed suites can still run their independent tests.
+Settings indicate availability, not reachability or that any appliance-side fixtures exist.
+
+The default run excludes optional and disruptive suites. Review them with `-ListSuites`
+and explicitly select the ones you intend to run with `-Suite` on an authorized lab appliance.
+
+Settings resolve **per field**: explicitly supplied runner parameter, nonempty environment
+variable, data file value, then the built-in default (where applicable). Existing runner
+parameters and `SGPS_*` overrides still work without a file:
+
+| File section | Environment overrides |
+| --- | --- |
+| `Appliance` | `SGPS_APPLIANCE`, `SGPS_ADMIN_USERNAME`, `SGPS_ADMIN_PASSWORD` |
+| `Sps` | `SGPS_SPS_APPLIANCE`, `SGPS_SPS_USER`, `SGPS_SPS_PASSWORD` |
+| `ActiveDirectory` | `SGPS_DIRECTORY_DOMAIN`, `SGPS_DIRECTORY_USERNAME`, `SGPS_DIRECTORY_PASSWORD`, `SGPS_DIRECTORY_CONTROLLERS` (comma-separated) |
+| `Ldap` | `SGPS_LDAP_ADDRESS`, `SGPS_LDAP_BINDDN`, `SGPS_LDAP_PASSWORD` |
+| `KeyDiscoveryTarget` | `SGPS_KEYDISCOVERY_ACCOUNT` |
+| `DirectoryGroup` | `SGPS_USERGROUP_DIRECTORY`, `SGPS_USERGROUP_DIRECTORYGROUP`, `SGPS_USERGROUP_DOMAIN` |
+| `SessionTarget` | `SGPS_POLICY_SESSION_TARGET`, `SGPS_POLICY_SESSION_ACCOUNT`, `SGPS_POLICY_SESSION_PYTHON` |
+| `DeviceCode` | `SGPS_DEVICECODE_E2E` (set to `1` to opt in; any nonempty value enables it for compatibility) |
+| `ApiKeyTarget` | `SGPS_APIKEY_ASSET`, `SGPS_APIKEY_ORDINARY_ACCOUNT`, `SGPS_APIKEY_ORDINARY_DOMAIN` |
+
+`test/TestEnvironment.psd1` is gitignored but stores passwords in plaintext. Restrict access
+and don't commit or share it. Keep alternate credential files outside the checkout. For CI,
+prefer environment variables injected from its secret store; clear manually set credentials
+after use. PowerShell SecretManagement is not integrated.
+
 ## Unit tests
 
 Use Windows PowerShell 5.1 or PowerShell 7 on Windows or Linux. The runner imports exactly
@@ -178,16 +220,14 @@ Missing required fixtures or skipped reporting scenarios are validation gaps.
 ## Directory Creation Tests
 
 The `Directories` suite creates temporary assets in its own partition and deletes
-them afterward. AD tests require `SGPS_DIRECTORY_DOMAIN`, `SGPS_DIRECTORY_USERNAME`,
-`SGPS_DIRECTORY_PASSWORD`, and `SGPS_DIRECTORY_CONTROLLERS` (comma-separated DNS names
-or IP addresses). Configure at least two controllers to exercise the multi-controller
-case. The DNS-discovery case also requires working AD DNS discovery from the appliance.
+them afterward. AD tests use the `ActiveDirectory` section. `Controllers` is optional:
+the DNS-discovery case needs only the service account, the single-controller case needs
+one controller DNS name or IP address, and the multi-controller case needs two. The
+DNS-discovery case also requires working AD DNS discovery from the appliance.
 
-The LDAP test requires `SGPS_LDAP_ADDRESS`, `SGPS_LDAP_BINDDN`, and
-`SGPS_LDAP_PASSWORD` for a reachable LDAPS server on port 636. It uses the LDAP
+The LDAP test uses the `Ldap` section for a reachable LDAPS server on port 636. It uses the LDAP
 platform and disables directory certificate verification for this lab test.
-Unconfigured cases are reported as skipped. Supply passwords only in the test
-process environment, and clear them after the run.
+Unconfigured cases are reported as skipped.
 
 ```powershell
 .\test\Invoke-SafeguardPsTests.ps1 -Appliance <address> -Suite Directories
@@ -199,6 +239,7 @@ process environment, and clear them after the run.
 test/
 ├── Invoke-SafeguardPsTests.ps1       # Test runner entry point
 ├── SafeguardPsTestFramework.psm1     # Core framework module
+├── TestEnvironment.example.psd1      # Lab settings template
 ├── README.md                         # This file
 └── Suites/                           # Test suite files
     ├── Suite-Connect.ps1             # Connection and auth cmdlets
@@ -225,7 +266,7 @@ The framework provides:
 
 | Category | Functions |
 |----------|-----------|
-| **Context** | `New-SgPsTestContext`, `Get-SgPsTestContext` |
+| **Context** | `New-SgPsTestContext`, `Get-SgPsTestContext`, `Test-SgPsRequires` |
 | **Module** | `Import-SgPsModule` |
 | **Connection** | `Connect-SgPsTestAppliance`, `Connect-SgPsTestSession`, `Connect-SgPsTestUser` |
 | **API** | `Invoke-SgPsApi` |
@@ -348,7 +389,8 @@ and works from any directory because it uses the runner's checkout. A feature mo
 that declare it in `Modules` (not `SetupModules`), its unit folder if present, and `_contract`.
 Changes to the root module, shared utilities, manifest, or format file select `core-smoke` plus
 suites declaring the affected module, and all unit tests. Changed suite files select those suites;
-integration framework or runner changes select `core-smoke`. Changed unit files select their
+integration framework, runner, or environment changes select `core-smoke`. Environment changes
+also select `_common` unit tests. Changed unit files select their
 folders, while the unit runner and shared unit helpers select all unit tests. The selection helper
 is shared by both runners. Docs-only changes select nothing.
 
@@ -365,12 +407,16 @@ without `.psm1`. Declare multiple modules when a suite tests multiple feature ar
 `SetupModules = @("assets")` optionally declares incidental fixture, cleanup, connection,
 and raw API dependencies, even when those calls occur inside Execute. Do not promote a
 fixture dependency to a primary target merely because a suite references its cmdlets.
-`Requires = @()` reserves environment capability names; requirements are currently empty
-and do not affect execution.
+`Requires = @("Sps")` means all listed environment capabilities are needed for the whole
+suite. No suite phases run if a requirement is missing. Leave `Requires = @()` when some
+tests can still run; use `Test-SgPsRequires -Capability ActiveDirectory -Context $Context
+-TestName $testNames` to check availability and record skips for only those tests. Omit
+`-TestName` for a check that does not record skips, such as conditional setup. Read the
+configured settings from `$Context.Environment`, not directly from process variables.
 
 The runner and framework warn when a suite lacks `Modules`. Offline tests in
 `test/Unit/_common/suite-metadata.Tests.ps1` check all suite declarations against `src/`,
-reject unknown tags, and check literal Safeguard command references against `Modules`
+reject unknown tags and environment capabilities, and check literal Safeguard command references against `Modules`
 or `SetupModules`. The AST scan includes nested scriptblocks, module-qualified calls,
 aliases, and exact command-name strings passed to helpers. It does not infer raw API
 endpoint ownership, dynamically constructed names, or transitive calls inside helpers.
@@ -411,7 +457,7 @@ same suite set; the current disruptive suites are also optional.
   IDs before deleting the test certificate. Retain console access in case HTTPS becomes
   unavailable. Do not run concurrently with other certificate changes. Multi-node behavior
   is not proven by this single-node suite.
-- **SPS Integration** — Requires `-SpsAppliance`, `-SpsUser`, `-SpsPassword` parameters. Gracefully skips all tests when SPS is not configured.
+- **SPS Integration** — Uses the `Sps` section. Skips the whole suite when SPS is not configured.
 - **AccessRequestScoping** — The two session tests require an enabled SPP-initiated RDP
   connection policy with credential injection on a trusted SPS cluster. They submit requests
   without launching remote sessions and skip if no suitable policy exists; the three account
@@ -421,11 +467,11 @@ same suite set; the current disruptive suites are also optional.
   enabled Active Directory directory asset and skip if none exists.
 - **PolicySessionProperties** — Connection-field persistence coverage uses an existing,
   enabled SPP-initiated RDP connection policy and skips if none exists. The remaining tests
-  run without SPS credentials. Set `SGPS_POLICY_SESSION_TARGET` to an authorized provisioned
-  SSH target name/address and `SGPS_POLICY_SESSION_ACCOUNT` to its managed login account
+  run without SPS credentials. Set `SessionTarget.Asset` to an authorized provisioned
+  SSH target name/address and `SessionTarget.Account` to its managed login account
   to exercise a real SSH command through an enabled SPP-initiated connection with credential
   injection. This opt-in test requires Python with `paramiko`; optionally set
-  `SGPS_POLICY_SESSION_PYTHON` to an isolated environment's Python executable. The test
+  `SessionTarget.Python` to an isolated environment's Python executable. The test
   creates its own policy and closes its request. Ticket-bearing connection data travels
   over stdin, not process arguments. The client authenticates the SPP ticket with SSH `none`
   authentication (offering a password makes SPS drop the session) and accepts lab host keys
@@ -441,18 +487,17 @@ same suite set; the current disruptive suites are also optional.
 - **User Groups (directory sync options)** — The directory-group tests for `-LinkDirectoryAccounts`,
   `-PrimaryAuthenticationProvider`, and `-ResetPrimaryAuthenticationProvider` need an existing directory
   identity provider and a directory group that is not already a Safeguard user group. Set
-  `SGPS_USERGROUP_DIRECTORY` (directory name or ID), `SGPS_USERGROUP_DIRECTORYGROUP` (group name), and
-  optionally `SGPS_USERGROUP_DOMAIN`. Use a group whose members are not existing Safeguard users; users
+  `DirectoryGroup.Directory` (directory name or ID), `DirectoryGroup.Group` (group name), and
+  optionally `DirectoryGroup.Domain`. Use a group whose members are not existing Safeguard users; users
   synchronized during the run are removed in cleanup. The suite creates and removes its own External
-  Federation provider as the alternate primary provider. These tests skip when the variables are unset.
+  Federation provider as the alternate primary provider.
 - **AssetAccounts (API-key application accounts)** — Classification on a supporting platform needs an
   asset whose platform reports `PasswordFeatureProperties.SupportsApiKeyApplicationAccounts`. When no
   such platform can be created (built-in support is currently Starling Connect only), set
-  `SGPS_APIKEY_ASSET` (asset name or ID) to an existing supporting asset. The suite creates and removes
+  `ApiKeyTarget.Asset` (asset name or ID) to an existing supporting asset. The suite creates and removes
   its own application accounts on it without changing the asset. Optionally set
-  `SGPS_APIKEY_ORDINARY_ACCOUNT` to a remote user that is not yet an account on the asset, plus
-  `SGPS_APIKEY_ORDINARY_DOMAIN` if the directory requires a domain, to also verify an ordinary account.
-  These tests skip when the variables are unset.
+  `ApiKeyTarget.OrdinaryAccount` to a remote user that is not yet an account on the asset, plus
+  `ApiKeyTarget.OrdinaryDomain` if the directory requires a domain, to also verify an ordinary account.
 
 Run `pwsh -NoProfile -File .\test\Test-SslCertificateAssignmentShape.ps1` for local,
 non-network regression checks of zero, singleton, and multiple assignment collections.

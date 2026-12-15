@@ -88,6 +88,11 @@ Notes:
 
 Reinstall the module from source before running integration suites so stale installed copies do not mask changes.
 
+For repeat runs, copy `test/TestEnvironment.example.psd1` to the gitignored
+`test/TestEnvironment.psd1` and fill in your lab settings. The runner loads it automatically,
+or accepts `-EnvironmentFile <path>`. Per field, explicit runner parameters override environment
+variables, which override the file. Keep the plaintext credential file private.
+
 ```powershell
 # Reinstall first, then run
 Remove-Module safeguard-ps -ErrorAction SilentlyContinue
@@ -142,8 +147,10 @@ pwsh -NoProfile -File .\test\Invoke-SafeguardPsTests.ps1 -ListSuites
 ```
 
 `Modules` lists primary targets as `src/` basenames without `.psm1`; optional `SetupModules`
-lists incidental fixture, cleanup, connection, and raw API dependencies. `Requires` is
-currently empty. Use suite short names with `-Suite`, or exact module names with `-Module`.
+lists incidental fixture, cleanup, connection, and raw API dependencies. `Requires`
+lists capabilities needed by the entire suite, such as `Sps`; both listing modes show
+missing whole-suite requirements without connecting. Use suite short names with `-Suite`,
+or exact module names with `-Module`.
 `test/Unit/_common/suite-metadata.Tests.ps1` statically checks every suite's declarations,
 literal Safeguard command ownership, and controlled tags without an appliance.
 The scan cannot infer dynamically constructed commands or raw API endpoint ownership.
@@ -163,7 +170,8 @@ For committed changes, preview integration selection before using a live applian
 The comparison uses committed changes from the merge base to `HEAD`. A feature module
 selects suites declaring it in `Modules`, plus its offline unit folder (if present) and
 `_contract`. Shared source changes add `core-smoke` and run all unit tests; suite-file
-changes select their suites; integration framework changes select core smoke; docs-only
+changes select their suites; integration framework and environment changes select core smoke
+(environment changes also select `_common` unit tests); docs-only
 changes select nothing. Combine integration selectors to narrow a run, and use
 `-ExcludeSuite` to veto a match. Only `-Suite` opts into optional suites. A disruptive
 suite also needs explicit `-Suite` selection or `-IncludeDisruptive`.
@@ -199,6 +207,9 @@ Authoring rules:
 
 - Use `$Context.TestPrefix` when naming test objects.
 - Use `$Context.SuiteData` to carry state between phases.
+- Use `$Context.Environment` for external fixture settings. Only add a `Requires`
+  entry if the entire suite depends on it; otherwise use `Test-SgPsRequires` with
+  `-TestName` to record skips for the dependent tests.
 - Register cleanup immediately after creating each object.
 - Pre-clean stale objects in `Setup` with `Remove-SgPsStaleTestObject`.
 - Prefer existing Safeguard cmdlets over raw `Invoke-SafeguardMethod` in tests.

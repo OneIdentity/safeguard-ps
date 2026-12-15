@@ -18,6 +18,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     throw "This test framework requires PowerShell 7 or later. Install pwsh from https://aka.ms/powershell"
 }
 
+Import-Module (Join-Path $PSScriptRoot 'SafeguardPsTestEnvironment.psm1') -ErrorAction Stop
+
 # ============================================================================
 # Module-scoped state
 # ============================================================================
@@ -33,49 +35,19 @@ function New-SgPsTestContext {
     .SYNOPSIS
         Creates a new test context tracking appliance info, credentials, results, and cleanup.
 
-    .PARAMETER Appliance
-        Network address of the Safeguard appliance to test against.
-
-    .PARAMETER AdminUserName
-        Bootstrap admin username. Default: "Admin".
-
-    .PARAMETER AdminPassword
-        Bootstrap admin password. Default: "Admin123".
-
-    .PARAMETER SpsAppliance
-        Optional network address of a Safeguard for Privileged Sessions appliance.
-
-    .PARAMETER SpsUser
-        SPS admin username. Default: "admin".
-
-    .PARAMETER SpsPassword
-        SPS admin password. Required if SpsAppliance is specified.
+    .PARAMETER Environment
+        Resolved settings returned by Import-SgPsTestEnvironment.
 
     .PARAMETER TestPrefix
         Prefix used for naming test objects on the appliance. Default: "SgPsTest".
 
     .EXAMPLE
-        $ctx = New-SgPsTestContext -Appliance "192.168.117.15" -AdminPassword "root4EDMZ"
+        $ctx = New-SgPsTestContext -Environment $environment
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [string]$Appliance,
-
-        [Parameter()]
-        [string]$AdminUserName = "Admin",
-
-        [Parameter()]
-        [string]$AdminPassword = "Admin123",
-
-        [Parameter()]
-        [string]$SpsAppliance,
-
-        [Parameter()]
-        [string]$SpsUser = "admin",
-
-        [Parameter()]
-        [string]$SpsPassword,
+        [hashtable]$Environment,
 
         [Parameter()]
         [string]$TestPrefix = "SgPsTest"
@@ -83,14 +55,10 @@ function New-SgPsTestContext {
 
     $context = [PSCustomObject]@{
         # Connection info
-        Appliance       = $Appliance
-        AdminUserName   = $AdminUserName
-        AdminPassword   = $AdminPassword
-
-        # SPS connection info
-        SpsAppliance    = $SpsAppliance
-        SpsUser         = $SpsUser
-        SpsPassword     = $SpsPassword
+        Appliance       = $Environment.Appliance.Address
+        AdminUserName   = $Environment.Appliance.AdminUserName
+        AdminPassword   = $Environment.Appliance.AdminPassword
+        Environment     = $Environment
 
         # Naming
         TestPrefix      = $TestPrefix
@@ -630,10 +598,12 @@ function Test-SgPsSkip {
         [string]$Name,
 
         [Parameter(Mandatory, Position = 1)]
-        [string]$Reason
+        [string]$Reason,
+
+        [PSCustomObject]$Context
     )
 
-    $ctx = Get-SgPsTestContext
+    if (-not $Context) { $Context = Get-SgPsTestContext }
     $result = [PSCustomObject]@{
         Name     = $Name
         Status   = "Skip"
@@ -643,10 +613,38 @@ function Test-SgPsSkip {
 
     Write-Host "    SKIP: $Name -- $Reason" -ForegroundColor Yellow
 
-    if (-not $ctx.SuiteData.ContainsKey('_TestResults')) {
-        $ctx.SuiteData['_TestResults'] = [System.Collections.Generic.List[PSCustomObject]]::new()
+    if (-not $Context.SuiteData.ContainsKey('_TestResults')) {
+        $Context.SuiteData['_TestResults'] = [System.Collections.Generic.List[PSCustomObject]]::new()
     }
-    $ctx.SuiteData['_TestResults'].Add($result)
+    $Context.SuiteData['_TestResults'].Add($result)
+}
+
+function Test-SgPsRequires {
+    <#
+    .SYNOPSIS
+        Checks a capability and optionally records named tests as skipped if it is missing.
+    .EXAMPLE
+        if (Test-SgPsRequires -Capability Ldap -TestName 'LDAP round trip') { ... }
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Capability,
+
+        [string[]]$TestName,
+
+        [PSCustomObject]$Context
+    )
+
+    if (-not $Context) { $Context = Get-SgPsTestContext }
+    $reason = Get-SgPsMissingEnvironmentReason -Environment $Context.Environment -Capability $Capability
+    if ($reason) {
+        foreach ($name in $TestName) {
+            Test-SgPsSkip -Name $name -Reason $reason -Context $Context
+        }
+    }
+    return (-not $reason)
 }
 
 # ============================================================================
@@ -733,8 +731,15 @@ function Invoke-SgPsTestSuite {
         SetupError   = $null
         ExecuteError = $null
         CleanupError = $null
-        Tests        = [System.Collections.Generic.List[PSCustomObject]]::new()
+        Tests        = $Context.SuiteData['_TestResults']
         Duration     = [TimeSpan]::Zero
+    }
+
+    $skipReason = Get-SgPsMissingEnvironmentReason -Environment $Context.Environment -Capability $suite.Requires
+    if ($skipReason) {
+        Test-SgPsSkip -Name "Suite requirements" -Reason $skipReason -Context $Context
+        $Context.SuiteResults.Add($suiteResult)
+        return
     }
 
     $suiteSw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -782,13 +787,6 @@ function Invoke-SgPsTestSuite {
 
     $suiteSw.Stop()
     $suiteResult.Duration = $suiteSw.Elapsed
-
-    # Collect test results from this suite
-    if ($Context.SuiteData.ContainsKey('_TestResults')) {
-        foreach ($tr in $Context.SuiteData['_TestResults']) {
-            $suiteResult.Tests.Add($tr)
-        }
-    }
 
     # If setup failed and no tests were recorded, add a synthetic failure
     if ($suiteResult.SetupError -and $suiteResult.Tests.Count -eq 0) {
@@ -1234,22 +1232,6 @@ function Clear-SgPsStaleTestEnvironment {
 }
 
 # ============================================================================
-# SPS Configuration Check
-# ============================================================================
-
-function Test-SgPsSpsConfigured {
-    <#
-    .SYNOPSIS
-        Returns $true if the test context has SPS appliance connection info configured.
-    #>
-    [CmdletBinding()]
-    param()
-
-    $ctx = Get-SgPsTestContext
-    return ($ctx.SpsAppliance -and $ctx.SpsUser -and $ctx.SpsPassword)
-}
-
-# ============================================================================
 # Paging Helpers
 # ============================================================================
 
@@ -1379,5 +1361,5 @@ Export-ModuleMember -Function @(
     'Remove-SgPsTestObject'
     'Remove-SgPsStaleTestObject'
     'Clear-SgPsStaleTestEnvironment'
-    'Test-SgPsSpsConfigured'
+    'Test-SgPsRequires'
 )

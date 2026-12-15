@@ -290,3 +290,6 @@ __pycache__/
 
 # Worktrees
 .worktrees/
+
+# Local integration test credentials
+/test/TestEnvironment.psd1

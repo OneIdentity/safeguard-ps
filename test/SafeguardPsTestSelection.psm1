@@ -62,6 +62,10 @@ function Get-SgPsTestChange {
             }
             '^test/Suites/Suite-([^/]+)\.ps1$' { $suites += $Matches[1] }
             '^test/(Invoke-SafeguardPsTests\.ps1|SafeguardPsTestFramework\.psm1)$' { $coreSmoke = $true }
+            '^test/(SafeguardPsTestEnvironment\.psm1|TestEnvironment\.example\.psd1)$' {
+                $coreSmoke = $true
+                $unitModules += '_common'
+            }
             '^test/SafeguardPsTestSelection\.psm1$' {
                 $coreSmoke = $true
                 $allUnitTests = $true

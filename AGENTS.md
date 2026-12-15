@@ -82,15 +82,19 @@ listed with reasons in `test/Unit/_contract/ContractAllowlist.psd1`; new code mu
 adding entries, and fixed violations must be removed from it.
 
 Integration tests in `test/Suites/` require PowerShell 7 and a live Safeguard appliance,
-and run through `test/Invoke-SafeguardPsTests.ps1`.
+and run through `test/Invoke-SafeguardPsTests.ps1`. Copy `test/TestEnvironment.example.psd1`
+to the gitignored `test/TestEnvironment.psd1`, or pass `-EnvironmentFile`. Explicit runner
+parameters override environment variables, which override file settings.
 
 Every E2E suite declares `Modules` (primary `src/` basenames without `.psm1`),
-`Requires` (currently empty), and controlled `Tags`; optional `SetupModules` lists
+`Requires` (whole-suite environment capabilities), and controlled `Tags`; optional `SetupModules` lists
 incidental dependencies. `-ListSuites` generates the module-to-suite inventory.
 Offline `test/Unit/_common/suite-metadata.Tests.ps1` checks module names, literal
-Safeguard command ownership, and tags. See `test/README.md` for the vocabulary and
+Safeguard command ownership, capability names, and tags. Read settings from
+`$Context.Environment` and use `Test-SgPsRequires` for per-test checks. See `test/README.md` for the vocabulary and
 `core-smoke` subset. Preview targeted E2E runs without an appliance with `-ListOnly`
-and `-Module`, `-Tag`, or `-ChangedSince <gitref>`. Optional suites require `-Suite`;
+and `-Module`, `-Tag`, or `-ChangedSince <gitref>`. Both listings flag missing whole-suite
+requirements without connecting. Optional suites require `-Suite`;
 other disruptive suites require `-Suite` or `-IncludeDisruptive`.
 
 ```powershell
