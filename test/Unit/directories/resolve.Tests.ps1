@@ -26,7 +26,8 @@ Describe 'Resolve-SafeguardDirectoryId - single result handling' {
 
     It 'Returns correct ID when directory found via DomainName filter (third query)' {
         $callCount = 0
-        $singleDirectory = [PSCustomObject]@{ Id = 99; Name = "dc1.test.corp"; NetworkAddress = "10.0.0.2" }
+        $singleDirectory = [PSCustomObject]@{ Id = 99; Name = "dc1.test.corp"; NetworkAddress = "10.0.0.2"
+            DirectoryAssetProperties = [PSCustomObject]@{ Domains = @([PSCustomObject]@{ DomainName = "test.corp" }) } }
 
         Mock Invoke-SafeguardMethod {
             $script:callCount++
@@ -54,8 +55,8 @@ Describe 'Resolve-SafeguardDirectoryId - single result handling' {
 
     It 'Throws with correct count when multiple directories match' {
         $multipleResults = @(
-            [PSCustomObject]@{ Id = 1; Name = "dir1" },
-            [PSCustomObject]@{ Id = 2; Name = "dir2" }
+            [PSCustomObject]@{ Id = 1; Name = "ambiguous" },
+            [PSCustomObject]@{ Id = 2; Name = "AMBIGUOUS" }
         )
 
         Mock Invoke-SafeguardMethod {

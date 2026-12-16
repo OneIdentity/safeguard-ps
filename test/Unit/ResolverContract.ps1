@@ -46,21 +46,17 @@ BeforeEach {
 }
 
 It 'passes through ID <Label> without a request' -Skip:([bool]$NoIdPassThrough) -TestCases @(
-    @{ Label = '7'; Value = 7 }
-    @{ Label = "'7'"; Value = '7' }
-    @{ Label = 'object Id 7'; Value = [pscustomobject]@{ Id = 7; Name = 'ignored' } }
-    @{ Label = "dictionary Id '7'"; Value = @{ Id = '7' } }
+    @{ Label = '7'; Value = 7; Expected = 7 }
+    @{ Label = "'7'"; Value = '7'; Expected = 7 }
+    @{ Label = 'object Id 7'; Value = [pscustomobject]@{ Id = 7; Name = 'ignored' }; Expected = 7 }
+    @{ Label = "dictionary Id '7'"; Value = @{ Id = '7' }; Expected = 7 }
+    # Built-in objects such as identity providers and users have zero or negative IDs.
+    @{ Label = '-2'; Value = -2; Expected = -2 }
+    @{ Label = "' -2 '"; Value = ' -2 '; Expected = -2 }
+    @{ Label = 'object Id 0'; Value = [pscustomobject]@{ Id = 0 }; Expected = 0 }
+    @{ Label = "'0'"; Value = '0'; Expected = 0 }
 ) {
-    & $script:Call $Value | Should -Be 7
-    $script:RequestMock.Requests.Count | Should -Be 0
-}
-
-It 'rejects non-positive ID <Label>' -TestCases @(
-    @{ Label = '0'; Value = 0; Text = '0' }
-    @{ Label = "'-3'"; Value = '-3'; Text = '-3' }
-    @{ Label = 'object Id 0'; Value = [pscustomobject]@{ Id = 0 }; Text = '0' }
-) {
-    { & $script:Call $Value } | Should -Throw ([WildcardPattern]::Escape("Invalid $Noun Id '$Text'; specify a positive Id or a name"))
+    & $script:Call $Value | Should -Be $Expected
     $script:RequestMock.Requests.Count | Should -Be 0
 }
 

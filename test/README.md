@@ -116,10 +116,10 @@ Internal helpers use the same per-module layout. Test them directly when the che
 them available, or use Pester's `InModuleScope` for private functions in `safeguard-ps.psm1`.
 Each module's `Resolve-*` helpers are tested in `test/Unit/<module>/resolve.Tests.ps1`. ID and name
 resolvers dot-source the shared `test/Unit/ResolverContract.ps1` cases inside a `Describe -ForEach`
-over resolver specs (see the key list at the top of that file). Those cases cover ID pass-through,
-invalid and blank input, escaped exact-name lookups by field precedence, none-found and ambiguous
-errors, and the `q` retry after a rejected filter. Add per-module cases for scoping, object results,
-and other behavior specific to the helper.
+over resolver specs (see the key list at the top of that file). Those cases cover pass-through of
+any integer ID (built-in objects use zero or negative IDs), blank input, escaped exact-name lookups
+by field precedence, none-found and ambiguous errors, and the `q` retry after a rejected filter. Add
+per-module cases for scoping, object results, and other behavior specific to the helper.
 Use in-memory streams for SSE parsing and mock the REST boundary for request and response tests.
 
 ### Contract tests

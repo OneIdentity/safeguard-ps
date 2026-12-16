@@ -28,8 +28,8 @@ Describe 'Resolve-SafeguardAsset - single result handling' {
 
     It 'Throws with correct count when multiple assets match' {
         $multipleAssets = @(
-            [PSCustomObject]@{ Id = 1; Name = "srv1" },
-            [PSCustomObject]@{ Id = 2; Name = "srv2" }
+            [PSCustomObject]@{ Id = 1; Name = "ambiguous" },
+            [PSCustomObject]@{ Id = 2; Name = "AMBIGUOUS" }
         )
 
         Mock Invoke-SafeguardMethod {
