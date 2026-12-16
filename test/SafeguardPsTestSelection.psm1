@@ -34,7 +34,12 @@ function Get-SgPsTestChange {
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
-    param([string[]]$ChangedPath)
+    param(
+        [string[]]$ChangedPath,
+
+        # Directory of Suite-*.ps1 files, used to find the suites that name a changed suite helper module.
+        [string]$SuiteRoot
+    )
 
     $modules = @()
     $unitModules = @()
@@ -61,6 +66,16 @@ function Get-SgPsTestChange {
                 $allUnitTests = $true
             }
             '^test/Suites/Suite-([^/]+)\.ps1$' { $suites += $Matches[1] }
+            '^test/Suites/([^/]+\.psm1)$' {
+                $helperName = $Matches[1]
+                if ($SuiteRoot -and (Test-Path -LiteralPath $SuiteRoot -PathType Container)) {
+                    foreach ($file in Get-ChildItem -LiteralPath $SuiteRoot -Filter 'Suite-*.ps1') {
+                        if ((Get-Content -LiteralPath $file.FullName -Raw).Contains($helperName)) {
+                            $suites += $file.BaseName -replace '^Suite-', ''
+                        }
+                    }
+                }
+            }
             '^test/(Invoke-SafeguardPsTests\.ps1|SafeguardPsTestFramework\.psm1)$' { $coreSmoke = $true }
             '^test/(SafeguardPsTestEnvironment\.psm1|TestEnvironment\.example\.psd1)$' {
                 $coreSmoke = $true

@@ -55,6 +55,19 @@ Describe 'Changed paths to test targets' {
         $change.UnitModules | Should -Be '_common'
     }
 
+    It 'selects only the suites that name a changed suite helper module' {
+        $root = Join-Path $TestDrive 'Suites'
+        New-Item -ItemType Directory -Path $root | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'Suite-UsesHelper.ps1') -Value 'Import-Module "Shared.psm1"'
+        Set-Content -LiteralPath (Join-Path $root 'Suite-AlsoUsesHelper.ps1') -Value '# Shared.psm1'
+        Set-Content -LiteralPath (Join-Path $root 'Suite-Unrelated.ps1') -Value 'Import-Module "Other.psm1"'
+
+        $change = Get-SgPsTestChange 'test/Suites/Shared.psm1' -SuiteRoot $root
+        $change.Suites -join ',' | Should -Be 'AlsoUsesHelper,UsesHelper'
+        $change.CoreSmoke | Should -BeFalse
+        (Get-SgPsTestChange 'test/Suites/Shared.psm1').Suites.Count | Should -Be 0
+    }
+
     It 'does not fall back to a full run for docs-only changes' {
         $change = Get-SgPsTestChange @('README.md', 'test/Unit/assets/README.md')
         $change.Modules.Count | Should -Be 0

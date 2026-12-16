@@ -48,11 +48,34 @@ function Get-SgPsSuiteMetadataInventory {
         }
 
         # Exact string literals also cover commands passed to paging helpers or invoked with &.
-        $commands = @($ast.FindAll({
+        $findCommands = {
+            param($Ast)
+            @($Ast.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+                $node.Value -match '^(?:[^\\]+\\)?[A-Za-z]+-Safeguard\w+$'
+            }, $true) | ForEach-Object { ($_.Value -split '\\')[-1] })
+        }
+        $commands = @(& $findCommands $ast)
+        # Suite helper modules beside the suite count as part of each suite that names them.
+        $helperNames = @($ast.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
-            $node.Value -match '^(?:[^\\]+\\)?[A-Za-z]+-Safeguard\w+$'
-        }, $true) | ForEach-Object { ($_.Value -split '\\')[-1] } | Sort-Object -Unique)
+            $node.Value -match '\.psm1$'
+        }, $true) | ForEach-Object { Split-Path -Leaf $_.Value } | Sort-Object -Unique)
+        $helpers = @()
+        foreach ($helperName in $helperNames) {
+            $helperPath = Join-Path $file.DirectoryName $helperName
+            if (Test-Path -LiteralPath $helperPath -PathType Leaf) {
+                $helpers += $helperName
+                $helperErrors = $null
+                $helperAst = [System.Management.Automation.Language.Parser]::ParseFile($helperPath,
+                    [ref]$null, [ref]$helperErrors)
+                $errors = @($errors) + @($helperErrors)
+                $commands += & $findCommands $helperAst
+            }
+        }
+        $commands = @($commands | Sort-Object -Unique)
         $calls = foreach ($command in $commands) {
             [pscustomobject]@{ Command = $command; Modules = @($commandModules[$command]) }
         }
@@ -61,6 +84,7 @@ function Get-SgPsSuiteMetadataInventory {
             Path = $file.FullName
             Metadata = $metadata
             ParseErrors = @($errors)
+            Helpers = $helpers
             Calls = @($calls)
         }
     }

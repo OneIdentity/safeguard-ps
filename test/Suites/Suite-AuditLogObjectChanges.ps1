@@ -4,7 +4,7 @@
     Modules     = @("auditlog")
     SetupModules = @("safeguard-ps")
     Requires    = @()
-    Tags        = @()
+    Tags        = @("readonly")
 
     Setup = {
         param($Context)

@@ -167,7 +167,7 @@ for synthetic defaults, or pass `-Session` with a custom hashtable or `$null`.
 ## Live policy and welcome wizard validation
 
 Payload checks do not establish appliance acceptance or precedence between day arrays and backing masks.
-The live `Policies` suite independently reads expiry and all seven daily schedules
+The live `PolicyApproval` suite independently reads expiry and all seven daily schedules
 after named edits, unrelated request/session/scope setters, and edits to copies.
 It checks the unchanged source as well as the edited copy. Its password requests
 exercise approval, all-hour allowance, empty-hour denial and expired-policy denial
@@ -175,7 +175,7 @@ using disposable assets with non-routable names, without changing appliance time
 Approve the appliance, credentials and disposable fixtures before running it:
 
 ```powershell
-pwsh -NoProfile -Command "& .\test\Invoke-SafeguardPsTests.ps1 -Appliance '<approved-lab>' -Suite Policies -TestPrefix '<unique-prefix>' -ReportPath '<report-path>'"
+pwsh -NoProfile -Command "& .\test\Invoke-SafeguardPsTests.ps1 -Appliance '<approved-lab>' -Suite PolicyApproval -TestPrefix '<unique-prefix>' -ReportPath '<report-path>'"
 ```
 
 Persisted session settings are not proof of visible client behavior. Actual SSH/RDP sessions require
@@ -185,16 +185,16 @@ configuration must be retained.
 
 ## Assigned-principal and Owner Reporting
 
-The Entitlements, Policies, Assets, and AssetAccounts suites exercise the assigned
+The Entitlements, PolicyPrincipals, Assets, and AssetAccounts suites exercise the assigned
 member, requester, approver, reviewer, and owner getters with disposable user/group
 fixtures. They compare exact principal IDs and kinds with known assignments and
 independent API reads, including field selection, empty collections, lookup/scoping
-errors, persisted changes/removals, and read-only behavior. The Policies suite also verifies
+errors, persisted changes/removals, and read-only behavior. The PolicyPrincipals suite also verifies
 distinct approval sets/quorums and real authorization failures for all six getters.
 Entitlements creates 101 groups to exercise membership paging beyond one page.
 AssetPartitions provides adjacent partition-owner and resolver coverage.
 
-The Policies suite also covers `-ResolveGroups` with isolated users, overlapping
+The PolicyPrincipals suite also covers `-ResolveGroups` with isolated users, overlapping
 groups, an emptied group, users sharing a display name, groups reused across approval
 sets, and a 101-member group for paging. Expected users and grants come from the
 fixture definitions, confirmed by raw API readback, and include membership changes
@@ -207,7 +207,7 @@ Run against a disposable lab using a unique `-TestPrefix` and export a report:
 
 ```powershell
 .\test\Invoke-SafeguardPsTests.ps1 -Appliance <address> `
-    -Suite Entitlements,Policies,Assets,AssetAccounts,AssetPartitions `
+    -Suite Entitlements,PolicyPrincipals,Assets,AssetAccounts,AssetPartitions `
     -TestPrefix <unique-prefix> -ReportPath <report.json>
 ```
 
@@ -244,6 +244,7 @@ test/
 └── Suites/                           # Test suite files
     ├── Suite-Connect.ps1             # Connection and auth cmdlets
     ├── Suite-Users.ps1               # User management cmdlets
+    ├── PolicyTestHelpers.psm1        # Fixtures shared by the access policy suites
     └── ...
 ```
 
@@ -389,6 +390,7 @@ and works from any directory because it uses the runner's checkout. A feature mo
 that declare it in `Modules` (not `SetupModules`), its unit folder if present, and `_contract`.
 Changes to the root module, shared utilities, manifest, or format file select `core-smoke` plus
 suites declaring the affected module, and all unit tests. Changed suite files select those suites;
+a changed suite helper module in `test/Suites/` selects the suites whose files name it;
 integration framework, runner, or environment changes select `core-smoke`. Environment changes
 also select `_common` unit tests. Changed unit files select their
 folders, while the unit runner and shared unit helpers select all unit tests. The selection helper
@@ -418,9 +420,23 @@ The runner and framework warn when a suite lacks `Modules`. Offline tests in
 `test/Unit/_common/suite-metadata.Tests.ps1` check all suite declarations against `src/`,
 reject unknown tags and environment capabilities, and check literal Safeguard command references against `Modules`
 or `SetupModules`. The AST scan includes nested scriptblocks, module-qualified calls,
-aliases, and exact command-name strings passed to helpers. It does not infer raw API
-endpoint ownership, dynamically constructed names, or transitive calls inside helpers.
+aliases, exact command-name strings passed to helpers, and literal references in a suite
+helper module that the suite names (see below). It does not infer raw API
+endpoint ownership, dynamically constructed names, or transitive calls inside other helpers.
 Primary-versus-incidental classification remains an authoring responsibility.
+
+### Shared Suite Helpers
+
+When several suites need the same fixtures, put them in a helper module beside the suites
+(for example `test/Suites/PolicyTestHelpers.psm1`) and import it by path in each phase that uses it:
+
+```powershell
+Import-Module (Join-Path (Join-Path $Context.TestRoot "Suites") "PolicyTestHelpers.psm1")
+```
+
+Helper functions use the `SgPs` noun prefix, store state in `$Context.SuiteData`, and register
+cleanup for every object they create. Suites must declare the helper's Safeguard command modules in
+`Modules` or `SetupModules`. The runner discovers only `Suite-*.ps1`, so helper modules never run as suites.
 
 ### Controlled Tags
 
@@ -481,7 +497,7 @@ same suite set; the current disruptive suites are also optional.
   fixtures, session launch is a validation gap. Wallpaper coverage verifies that access
   requests carry the policy's `SessionRdpShowWallpaper` value for SPS; RDP client rendering
   is not tested.
-- **Policies** — Advanced authoring coverage uses disposable identities and policies for
+- **PolicyApproval** — Advanced authoring coverage uses disposable identities and policies for
   independent approval sets, a two-person group-backed quorum, expiration and allowed-hour
   request behavior, invalid input rejection, and policy copy. It does not change appliance time.
 - **User Groups (directory sync options)** — The directory-group tests for `-LinkDirectoryAccounts`,
@@ -499,8 +515,9 @@ same suite set; the current disruptive suites are also optional.
   `ApiKeyTarget.OrdinaryAccount` to a remote user that is not yet an account on the asset, plus
   `ApiKeyTarget.OrdinaryDomain` if the directory requires a domain, to also verify an ordinary account.
 
-Run `pwsh -NoProfile -File .\test\Test-SslCertificateAssignmentShape.ps1` for local,
-non-network regression checks of zero, singleton, and multiple assignment collections.
+The offline unit test `test/Unit/certificates/ssl-certificate-assignment-shape.Tests.ps1`
+(`.\test\Invoke-SafeguardPsUnitTests.ps1 -Module certificates`) covers zero, singleton, and
+multiple assignment collections without a network.
 These checks verify JSON array bodies, preservation of existing assignment properties,
 repeat assignment without duplicates, and both appliance resolution modes. They do not
 prove persistence or connectivity on a live multi-node topology.

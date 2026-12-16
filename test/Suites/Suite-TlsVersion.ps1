@@ -3,7 +3,7 @@
     Description = "Tests -MinimumTlsVersion/-MaximumTlsVersion pinning on Connect-Safeguard: client-side range validation, downgrade to TLS 1.2, and TLS 1.3 negotiation that adapts to the appliance's capability (connects where 1.3 is supported, fails closed where it is not)."
     Modules     = @("safeguard-ps")
     Requires    = @()
-    Tags        = @("auth")
+    Tags        = @("readonly", "auth")
 
     Setup = {
         param($Context)
