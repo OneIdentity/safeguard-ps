@@ -161,6 +161,16 @@ Describe 'Issue-650 -- HTTP/1.1 pin and optional TLS min/max enforcement' {
 
     Context 'Get-SafeguardTlsVersionSet' {
 
+        It 'rejects a range entirely below the supported TLS versions' {
+            { Get-SafeguardTlsVersionSet -MinimumTlsVersion '1.0' -MaximumTlsVersion '1.1' } |
+                Should -Throw '*does not include any supported TLS version*'
+        }
+
+        It 'selects only supported TLS versions from a broader range' {
+            $set = Get-SafeguardTlsVersionSet -MinimumTlsVersion '1.0' -MaximumTlsVersion '1.9'
+            @($set) | Should -Be @('1.2', '1.3')
+        }
+
         It 'Returns $null when neither bound is specified (negotiate normally)' {
             Get-SafeguardTlsVersionSet | Should -BeNullOrEmpty
         }
