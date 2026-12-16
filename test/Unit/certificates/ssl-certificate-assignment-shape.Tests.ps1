@@ -23,71 +23,59 @@ BeforeDiscovery {
 }
 
 BeforeAll {
-    $source = Get-Content (Join-Path $PSScriptRoot '..\..\..\src\certificates.psm1') -Raw
-    # The certificate functions run in an isolated module with a recording REST stub, so the
-    # stub cannot replace a live session's request handler.
-    $script:ShapeModule = New-Module -ScriptBlock {
-        param($Source)
-        . ([scriptblock]::Create($Source))
-        $script:Assignments = @()
-        $script:Requests = @()
-        $script:StatusReads = 0
-        function Invoke-SafeguardMethod {
-            param($Service, $Method, $RelativeUrl, $Body, $JsonBody, $AccessToken, $Appliance,
-                [switch]$Insecure, [switch]$Anonymous)
-            if ($Service -eq "Notification" -and $Method -eq "GET" -and $RelativeUrl -eq "Status") {
-                $script:StatusReads++
-                return [pscustomobject]@{ ApplianceId = "target" }
-            }
-            if ($Service -ne "Core" -or $RelativeUrl -ne "SslCertificates/test/Appliances") {
-                throw "Unexpected request: $Service $Method $RelativeUrl"
-            }
-            if ($Method -eq "GET") {
-                if ($script:PreserveArray) { Write-Output -NoEnumerate -InputObject $script:Assignments }
-                else { $script:Assignments }
-                return
-            }
-            if ($Method -ne "PUT") { throw "Unexpected method: $Method" }
-            $json = if ($JsonBody) { $JsonBody } else { ConvertTo-Json -InputObject $Body -Depth 100 -Compress }
-            if (-not $json.StartsWith("[")) { throw "PUT body must be a JSON array: $json" }
-            $script:Requests += $json
-            # Windows PowerShell emits a parsed JSON array as one object; enumerate it explicitly.
-            $script:Assignments = @(($json | ConvertFrom-Json) | ForEach-Object { $_ })
-        }
-    } -ArgumentList $source
-}
-
-AfterAll {
-    Remove-Module $script:ShapeModule -ErrorAction Stop
+    Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'UnitTestHelpers.psm1')
+    $manifest, $null = Get-SgPsUnitImportPath -Module certificates
+    # Use the manifest's nested certificates module; importing certificates.psm1 directly leaves its
+    # Get-SafeguardCsr alias behind and breaks later manifest reloads in the same session.
+    Import-Module $manifest -Force
 }
 
 Describe 'SSL certificate appliance assignment request shape' {
     It '<Name>, default resolution=<DefaultResolution>, REST array preserved=<PreserveArray>' -ForEach $script:ShapeCases {
-        $result = & $script:ShapeModule {
+        InModuleScope certificates -Parameters @{ Case = $_ } {
             param($Case)
             $script:PreserveArray = $Case.PreserveArray
             $script:Assignments = @($Case.Initial | ForEach-Object { [pscustomobject]@{ Id = $_; Name = "Preserved $_" } })
             $script:Requests = @()
             $script:StatusReads = 0
+            # Records each request and serves assignment state, so the test observes the exact PUT shape.
+            Mock Invoke-SafeguardMethod {
+                param($Service, $Method, $RelativeUrl, $Body, $JsonBody, $AccessToken, $Appliance,
+                    [switch]$Insecure, [switch]$Anonymous)
+                if ($Service -eq "Notification" -and $Method -eq "GET" -and $RelativeUrl -eq "Status") {
+                    $script:StatusReads++
+                    return [pscustomobject]@{ ApplianceId = "target" }
+                }
+                if ($Service -ne "Core" -or $RelativeUrl -ne "SslCertificates/test/Appliances") {
+                    throw "Unexpected request: $Service $Method $RelativeUrl"
+                }
+                if ($Method -eq "GET") {
+                    if ($script:PreserveArray) { Write-Output -NoEnumerate -InputObject $script:Assignments }
+                    else { $script:Assignments }
+                    return
+                }
+                if ($Method -ne "PUT") { throw "Unexpected method: $Method" }
+                $json = if ($JsonBody) { $JsonBody } else { ConvertTo-Json -InputObject $Body -Depth 100 -Compress }
+                if (-not $json.StartsWith("[")) { throw "PUT body must be a JSON array: $json" }
+                $script:Requests += $json
+                # Windows PowerShell emits a parsed JSON array as one object; enumerate it explicitly.
+                $script:Assignments = @(($json | ConvertFrom-Json) | ForEach-Object { $_ })
+            }
+
             $parameters = @{ Thumbprint = "test"; Appliance = "local-shape-check"; Insecure = $true }
             if (-not $Case.DefaultResolution) { $parameters.ApplianceId = "target" }
             if ($Case.Clear) { Clear-SafeguardSslCertificateForAppliance @parameters }
             else { Set-SafeguardSslCertificateForAppliance @parameters }
             $names = @{}
             foreach ($assignment in $script:Assignments) { $names[$assignment.Id] = $assignment.Name }
-            [pscustomobject]@{
-                Ids = @($script:Assignments | ForEach-Object { $_.Id })
-                Names = $names
-                RequestCount = $script:Requests.Count
-                StatusReads = $script:StatusReads
-            }
-        } $_
+            $ids = @($script:Assignments | ForEach-Object { $_.Id })
 
-        ($result.Ids -join ",") | Should -BeExactly ($Expected -join ",") -Because "unexpected assignments"
-        $result.RequestCount | Should -Be 1 -Because "each call sends one PUT"
-        foreach ($id in @($Initial | Where-Object { $_ -in $Expected })) {
-            $result.Names[$id] | Should -Be "Preserved $id" -Because "existing assignment properties must be kept"
+            ($ids -join ",") | Should -BeExactly ($Case.Expected -join ",") -Because "unexpected assignments"
+            $script:Requests.Count | Should -Be 1 -Because "each call sends one PUT"
+            foreach ($id in @($Case.Initial | Where-Object { $_ -in $Case.Expected })) {
+                $names[$id] | Should -Be "Preserved $id" -Because "existing assignment properties must be kept"
+            }
+            $script:StatusReads | Should -Be ([int]$Case.DefaultResolution) -Because "the appliance ID is resolved only by default"
         }
-        $result.StatusReads | Should -Be ([int]$DefaultResolution) -Because "the appliance ID is resolved only by default"
     }
 }
