@@ -46,7 +46,10 @@ Describe 'E2E suite metadata' {
     It '<Name> accounts for every literal Safeguard command reference' -ForEach $script:Suites {
         $modules = @($Suite.Metadata.Modules) + @($Suite.Metadata.SetupModules)
         $violations = foreach ($call in $Suite.Calls) {
-            if (-not $call.Modules) {
+            if ($call.Command -eq 'Test-SgPsSkip') {
+                "$Name must use Requires or Test-SgPsRequires instead of recording skips directly"
+            }
+            elseif (-not $call.Modules) {
                 "Unknown Safeguard command: $($call.Command)"
             }
             elseif (-not @($call.Modules | Where-Object { $_ -in $modules })) {

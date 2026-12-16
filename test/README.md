@@ -57,6 +57,9 @@ selection, and `-ListSuites` shows the inventory; both flag suites that cannot r
 environment settings are missing. Neither connects. A missing whole-suite requirement
 produces one skip in the report; mixed suites can still run their independent tests.
 Settings indicate availability, not reachability or that any appliance-side fixtures exist.
+To check the standalone baseline, run the default selection with `-Appliance <address>`,
+bootstrap credentials, and no environment file or optional environment overrides. Missing
+external capabilities should produce skips; configured but unusable fixtures fail the run.
 
 The default run excludes optional and disruptive suites. Review them with `-ListSuites`
 and explicitly select the ones you intend to run with `-Suite` on an authorized lab appliance.
@@ -68,19 +71,22 @@ parameters and `SGPS_*` overrides still work without a file:
 | File section | Environment overrides |
 | --- | --- |
 | `Appliance` | `SGPS_APPLIANCE`, `SGPS_ADMIN_USERNAME`, `SGPS_ADMIN_PASSWORD` |
-| `Sps` | `SGPS_SPS_APPLIANCE`, `SGPS_SPS_USER`, `SGPS_SPS_PASSWORD` |
+| `Sps` | `SGPS_SPS_APPLIANCE`, `SGPS_SPS_USER`, `SGPS_SPS_PASSWORD`, `SGPS_SPS_LINKED_RDP_POLICY`, `SGPS_SPS_RDP_CONNECTION` |
 | `ActiveDirectory` | `SGPS_DIRECTORY_DOMAIN`, `SGPS_DIRECTORY_USERNAME`, `SGPS_DIRECTORY_PASSWORD`, `SGPS_DIRECTORY_CONTROLLERS` (comma-separated) |
 | `Ldap` | `SGPS_LDAP_ADDRESS`, `SGPS_LDAP_BINDDN`, `SGPS_LDAP_PASSWORD` |
 | `KeyDiscoveryTarget` | `SGPS_KEYDISCOVERY_ACCOUNT` |
 | `DirectoryGroup` | `SGPS_USERGROUP_DIRECTORY`, `SGPS_USERGROUP_DIRECTORYGROUP`, `SGPS_USERGROUP_DOMAIN` |
 | `SessionTarget` | `SGPS_POLICY_SESSION_TARGET`, `SGPS_POLICY_SESSION_ACCOUNT`, `SGPS_POLICY_SESSION_PYTHON` |
 | `DeviceCode` | `SGPS_DEVICECODE_E2E` (set to `1` to opt in; any nonempty value enables it for compatibility) |
+| `InteractiveConsole` | `SGPS_INTERACTIVE_CONSOLE` (`true` to opt in) |
+| `AuditHistory` | `SGPS_AUDIT_PATCH_LOG_ID`, `SGPS_AUDIT_SESSION_REQUEST_ID`, `SGPS_AUDIT_SESSION_ID`, `SGPS_AUDIT_DISCOVERY_LOG_ID` |
 | `ApiKeyTarget` | `SGPS_APIKEY_ASSET`, `SGPS_APIKEY_ORDINARY_ACCOUNT`, `SGPS_APIKEY_ORDINARY_DOMAIN` |
 
 `test/TestEnvironment.psd1` is gitignored but stores passwords in plaintext. Restrict access
 and don't commit or share it. Keep alternate credential files outside the checkout. For CI,
 prefer environment variables injected from its secret store; clear manually set credentials
-after use. PowerShell SecretManagement is not integrated.
+after use. A password manager can supply `SGPS_ADMIN_PASSWORD` to the runner process without
+writing a data file. The runner does not retrieve managed secrets itself.
 
 ## Unit tests
 
@@ -212,10 +218,8 @@ Run against a disposable lab using a unique `-TestPrefix` and export a report:
 ```
 
 The bootstrap user needs permission to create the runner's disposable full-role
-administrator. No device-login flow is required. The existing Assets
-DirectoryPassword regression scenario renames an existing directory temporarily;
-do not run that scenario where existing business objects must remain untouched.
-Missing required fixtures or skipped reporting scenarios are validation gaps.
+administrator. No device-login flow is required. The Assets DirectoryPassword scenario
+uses its own Other Directory asset and account, and leaves existing directory assets untouched.
 
 ## Directory Creation Tests
 
@@ -223,7 +227,8 @@ The `Directories` suite creates temporary assets in its own partition and delete
 them afterward. AD tests use the `ActiveDirectory` section. `Controllers` is optional:
 the DNS-discovery case needs only the service account, the single-controller case needs
 one controller DNS name or IP address, and the multi-controller case needs two. The
-DNS-discovery case also requires working AD DNS discovery from the appliance.
+DNS-discovery case also requires working AD DNS discovery from the appliance. The group
+schema mapping round trip creates its own identity provider using the same AD settings.
 
 The LDAP test uses the `Ldap` section for a reachable LDAPS server on port 636. It uses the LDAP
 platform and disables directory certificate verification for this lab test.
@@ -324,6 +329,20 @@ Each suite file returns a hashtable with `Setup`, `Execute`, and `Cleanup` scrip
 3. Use `$Context.TestPrefix` when naming test objects (e.g., `"${prefix}_MyTestAsset"`)
 4. Register cleanup actions immediately after creating objects
 5. Use `Test-SgPsAssert` and friends for assertions in Execute
+
+### Self-provisioning
+
+A suite starts with the bootstrap login and creates its own Safeguard fixtures. Use
+local users, disposable `Other` assets, and synthetic directory assets where network
+connectivity is not part of the test. Generate events for audit assertions and look up
+the records by the test object's ID instead of picking an arbitrary existing record.
+
+Pre-clean exact test-owned names with `Remove-SgPsStaleTestObject` before creating
+objects; register cleanup as each object is created, so the stack removes dependents
+first even when setup fails. Never pre-clean an external or shared fixture. For an
+external prerequisite, declare the whole-suite capability in `Requires` or gate the
+affected tests with `Test-SgPsRequires -TestName`. Don't call `Test-SgPsSkip` directly,
+silently return, or record a pass when a declared fixture does not work.
 
 ### Naming Convention
 
@@ -473,16 +492,19 @@ same suite set; the current disruptive suites are also optional.
   IDs before deleting the test certificate. Retain console access in case HTTPS becomes
   unavailable. Do not run concurrently with other certificate changes. Multi-node behavior
   is not proven by this single-node suite.
-- **SPS Integration** — Uses the `Sps` section. Skips the whole suite when SPS is not configured.
+- **SPS Integration** — Uses `Sps.Address`, `Sps.User`, and `Sps.Password`. The semantic
+  error test also requires `Sps.RdpConnection`, the key of a disposable test-only SPS RDP
+  rule. It exercises a transaction on that rule and refuses to run if another transaction
+  is open. Without the key, the rest of the SPS API suite still runs.
 - **AccessRequestScoping** — The two session tests require an enabled SPP-initiated RDP
-  connection policy with credential injection on a trusted SPS cluster. They submit requests
-  without launching remote sessions and skip if no suitable policy exists; the three account
-  tests still run.
+  connection policy with credential injection on a trusted SPS cluster. Set
+  `Sps.LinkedRdpPolicy` to its ID from `Cluster/SessionModules/ConnectionPolicies` on SPP.
+  They submit requests without launching remote sessions; the three account tests still run
+  without the setting.
 - **PolicyRdpApplicationHost** — Creates its own Windows and Other Directory fixtures. Three
-  Active Directory tests reference, without modifying, the first enabled account of an existing
-  enabled Active Directory directory asset and skip if none exists.
-- **PolicySessionProperties** — Connection-field persistence coverage uses an existing,
-  enabled SPP-initiated RDP connection policy and skips if none exists. The remaining tests
+  Active Directory tests use `ActiveDirectory` settings to create a disposable directory
+  asset in a dedicated partition and reference its Safeguard service account record.
+- **PolicySessionProperties** — Live RDP policy coverage uses `Sps.LinkedRdpPolicy`, as above. The remaining tests
   run without SPS credentials. Set `SessionTarget.Asset` to an authorized provisioned
   SSH target name/address and `SessionTarget.Account` to its managed login account
   to exercise a real SSH command through an enabled SPP-initiated connection with credential
@@ -497,6 +519,15 @@ same suite set; the current disruptive suites are also optional.
   fixtures, session launch is a validation gap. Wallpaper coverage verifies that access
   requests carry the policy's `SessionRdpShowWallpaper` value for SPS; RDP client rendering
   is not tested.
+- **AuthorizedKeyDiscovery** — Only the live discovery cases require `KeyDiscoveryTarget.Account`,
+  an explicitly authorized account on a reachable asset configured for SSH key discovery.
+- **Audit log drill-downs** — The suites generate local user, request, and custom platform
+  script records. Set `AuditHistory.PatchLogId` for a patch record, `AuditHistory.SessionRequestId`
+  and `AuditHistory.SessionId` for a recorded SPS session, or `AuditHistory.DiscoveryLogId`
+  for an account discovery record with discovered accounts. The suites do not patch the
+  appliance, launch external sessions, or discover remote accounts to generate these records.
+- **ManagementShell** — Set `InteractiveConsole.Enabled = $true` only in an interactive
+  terminal that supports clearing the screen. Only the banner test needs it.
 - **PolicyApproval** — Advanced authoring coverage uses disposable identities and policies for
   independent approval sets, a two-person group-backed quorum, expiration and allowed-hour
   request behavior, invalid input rejection, and policy copy. It does not change appliance time.

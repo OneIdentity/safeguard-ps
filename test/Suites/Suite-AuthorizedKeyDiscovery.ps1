@@ -15,58 +15,16 @@
         $discoveryName = "${prefix}_KeyDiscDiscSched"
         $profileName = "${prefix}_KeyDiscProfile"
 
-        # Pre-cleanup any leftovers from a previous run
-        try {
-            @(Get-SafeguardSshKeyProfile -Insecure) | Where-Object { $_.Name -match $prefix } | ForEach-Object {
-                try { Remove-SafeguardSshKeyProfile -Insecure $_.Id } catch {}
-            }
-        } catch {}
-        foreach ($getter in @("Get-SafeguardSshKeyCheckSchedule", "Get-SafeguardSshKeyChangeSchedule", "Get-SafeguardSshKeyDiscoverySchedule")) {
-            $remover = $getter -replace "^Get-", "Remove-"
-            try {
-                @(& $getter -Insecure) | Where-Object { $_.Name -match $prefix } | ForEach-Object {
-                    try { & $remover -Insecure $_.Id } catch {}
-                }
-            } catch {}
-        }
+        Remove-SgPsStaleTestObject -Collection "AssetPartitions/-1/SshKeyProfiles" -Name $profileName
+        Remove-SgPsStaleTestObject -Collection "AssetPartitions/-1/SshKeyCheckSchedules" -Name $checkName
+        Remove-SgPsStaleTestObject -Collection "AssetPartitions/-1/SshKeyChangeSchedules" -Name $changeName
+        Remove-SgPsStaleTestObject -Collection "AssetPartitions/-1/SshKeyDiscoverySchedules" -Name $discoveryName
 
         $Context.SuiteData["CheckName"] = $checkName
         $Context.SuiteData["ChangeName"] = $changeName
         $Context.SuiteData["DiscoveryName"] = $discoveryName
         $Context.SuiteData["ProfileName"] = $profileName
 
-        # The live discovery test needs an account on a reachable, discovery-capable asset.
-        # That cannot be provisioned generically, so resolve KeyDiscoveryTarget.Account
-        # (an account ID or name) or auto-detect an account that
-        # already has discovered SSH keys recorded. When neither is available, skip the live
-        # portion rather than fail.
-        $Context.SuiteData["TargetAccountId"] = $null
-        $Context.SuiteData["TargetAccount"] = $null
-        try {
-            $target = $Context.Environment.KeyDiscoveryTarget.Account
-            $acct = $null
-            if ($target) {
-                if ($target -match '^\d+$') {
-                    $acct = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$target"
-                }
-                else {
-                    $acct = Get-SafeguardAssetAccount -Insecure -AccountToGet $target
-                }
-            }
-            else {
-                foreach ($candidate in @(Get-SafeguardAssetAccount -Insecure)) {
-                    try {
-                        $keys = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$($candidate.Id)/DiscoveredSshKeys"
-                        if (@($keys).Count -gt 0) { $acct = $candidate; break }
-                    } catch {}
-                }
-            }
-            if ($acct) {
-                $acct = @($acct)[0]
-                $Context.SuiteData["TargetAccount"] = $acct
-                $Context.SuiteData["TargetAccountId"] = $acct.Id
-            }
-        } catch {}
     }
 
     Execute = {
@@ -159,23 +117,22 @@
         #  not the Passwords audit log that the long-running-task Location header points at)
         # =========================================
 
-        $targetId = $Context.SuiteData["TargetAccountId"]
-        if ($targetId) {
-            Test-SgPsAssert "Discovery returns the keys recorded on the account" {
+        $liveTests = @("Discovery returns the keys recorded on the account", "Discovery accepts the account from the pipeline")
+        if (Test-SgPsRequires -Capability KeyDiscoveryTarget -Context $Context -TestName $liveTests) {
+            $target = Get-SafeguardAssetAccount -Insecure -AccountToGet $Context.Environment.KeyDiscoveryTarget.Account
+            $targetId = $target.Id
+            if (-not $targetId) { throw "KeyDiscoveryTarget.Account did not resolve to an account." }
+            Test-SgPsAssert $liveTests[0] {
                 $result = Invoke-SafeguardAssetAccountAuthorizedKeyDiscovery -Insecure -AccountToUse $targetId
                 $direct = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$targetId/DiscoveredSshKeys"
                 @($result).Count -eq @($direct).Count
             }
 
-            Test-SgPsAssert "Discovery accepts the account from the pipeline" {
-                $result = $Context.SuiteData["TargetAccount"] | Invoke-SafeguardAssetAccountAuthorizedKeyDiscovery -Insecure
+            Test-SgPsAssert $liveTests[1] {
+                $result = $target | Invoke-SafeguardAssetAccountAuthorizedKeyDiscovery -Insecure
                 $direct = Invoke-SafeguardMethod -Insecure Core GET "AssetAccounts/$targetId/DiscoveredSshKeys"
                 @($result).Count -eq @($direct).Count
             }
-        }
-        else {
-            Test-SgPsSkip "Discovery returns the keys recorded on the account" "No reachable discovery target (see KeyDiscoveryTarget.Account)"
-            Test-SgPsSkip "Discovery accepts the account from the pipeline" "No reachable discovery target (see KeyDiscoveryTarget.Account)"
         }
     }
 

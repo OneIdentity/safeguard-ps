@@ -1,6 +1,9 @@
 $script:EnvironmentVariables = @{
     Appliance = @{ Address = 'SGPS_APPLIANCE'; AdminUserName = 'SGPS_ADMIN_USERNAME'; AdminPassword = 'SGPS_ADMIN_PASSWORD' }
-    Sps = @{ Address = 'SGPS_SPS_APPLIANCE'; User = 'SGPS_SPS_USER'; Password = 'SGPS_SPS_PASSWORD' }
+    Sps = @{
+        Address = 'SGPS_SPS_APPLIANCE'; User = 'SGPS_SPS_USER'; Password = 'SGPS_SPS_PASSWORD'
+        LinkedRdpPolicy = 'SGPS_SPS_LINKED_RDP_POLICY'; RdpConnection = 'SGPS_SPS_RDP_CONNECTION'
+    }
     ActiveDirectory = @{
         Domain = 'SGPS_DIRECTORY_DOMAIN'; Username = 'SGPS_DIRECTORY_USERNAME'
         Password = 'SGPS_DIRECTORY_PASSWORD'; Controllers = 'SGPS_DIRECTORY_CONTROLLERS'
@@ -14,21 +17,34 @@ $script:EnvironmentVariables = @{
         Asset = 'SGPS_POLICY_SESSION_TARGET'; Account = 'SGPS_POLICY_SESSION_ACCOUNT'; Python = 'SGPS_POLICY_SESSION_PYTHON'
     }
     DeviceCode = @{ Enabled = 'SGPS_DEVICECODE_E2E' }
+    InteractiveConsole = @{ Enabled = 'SGPS_INTERACTIVE_CONSOLE' }
+    AuditHistory = @{
+        PatchLogId = 'SGPS_AUDIT_PATCH_LOG_ID'; SessionRequestId = 'SGPS_AUDIT_SESSION_REQUEST_ID'
+        SessionId = 'SGPS_AUDIT_SESSION_ID'; DiscoveryLogId = 'SGPS_AUDIT_DISCOVERY_LOG_ID'
+    }
     ApiKeyTarget = @{
         Asset = 'SGPS_APIKEY_ASSET'; OrdinaryAccount = 'SGPS_APIKEY_ORDINARY_ACCOUNT'; OrdinaryDomain = 'SGPS_APIKEY_ORDINARY_DOMAIN'
     }
 }
 
 $script:RequiredSettings = @{
-    Sps = @('Address', 'User', 'Password')
-    # Controllers are optional: DNS discovery needs only the service account.
-    ActiveDirectory = @('Domain', 'Username', 'Password')
-    Ldap = @('Address', 'BindDn', 'Password')
-    KeyDiscoveryTarget = @('Account')
-    DirectoryGroup = @('Directory', 'Group')
-    SessionTarget = @('Asset', 'Account')
-    DeviceCode = @('Enabled')
-    ApiKeyTarget = @('Asset')
+    Sps = @('Sps.Address', 'Sps.User', 'Sps.Password')
+    LinkedSpsRdp = @('Sps.LinkedRdpPolicy')
+    SpsRdpConnection = @('Sps.RdpConnection')
+    ActiveDirectory = @('ActiveDirectory.Domain', 'ActiveDirectory.Username', 'ActiveDirectory.Password')
+    ActiveDirectoryController = @('ActiveDirectory.Controllers')
+    ActiveDirectoryControllerPair = @('ActiveDirectory.Controllers')
+    Ldap = @('Ldap.Address', 'Ldap.BindDn', 'Ldap.Password')
+    KeyDiscoveryTarget = @('KeyDiscoveryTarget.Account')
+    DirectoryGroup = @('DirectoryGroup.Directory', 'DirectoryGroup.Group')
+    SessionTarget = @('SessionTarget.Asset', 'SessionTarget.Account')
+    DeviceCode = @('DeviceCode.Enabled')
+    InteractiveConsole = @('InteractiveConsole.Enabled')
+    PatchAuditHistory = @('AuditHistory.PatchLogId')
+    SessionAuditHistory = @('AuditHistory.SessionRequestId', 'AuditHistory.SessionId')
+    DiscoveryAuditHistory = @('AuditHistory.DiscoveryLogId')
+    ApiKeyTarget = @('ApiKeyTarget.Asset')
+    ApiKeyOrdinaryAccount = @('ApiKeyTarget.OrdinaryAccount')
 }
 
 function Get-SgPsEnvironmentCapability {
@@ -85,7 +101,7 @@ function Import-SgPsTestEnvironment {
                 $value = $fileSettings[$section][$key]
                 $valid = switch ("$section.$key") {
                     'ActiveDirectory.Controllers' { $value -is [array] -and -not @($value | Where-Object { $_ -isnot [string] }).Count }
-                    'DeviceCode.Enabled' { $value -is [bool] }
+                    { $_ -in 'DeviceCode.Enabled', 'InteractiveConsole.Enabled' } { $value -is [bool] }
                     default { $value -is [string] }
                 }
                 if (-not $valid) {
@@ -120,6 +136,12 @@ function Import-SgPsTestEnvironment {
                 switch ("$section.$key") {
                     'ActiveDirectory.Controllers' { $value = $override.Split(',') }
                     'DeviceCode.Enabled' { $value = $true } # Preserve the legacy nonempty-variable opt-in.
+                    'InteractiveConsole.Enabled' {
+                        $value = $false
+                        if (-not [bool]::TryParse($override, [ref]$value)) {
+                            throw 'SGPS_INTERACTIVE_CONSOLE must be true or false.'
+                        }
+                    }
                     default { $value = $override }
                 }
             }
@@ -157,10 +179,14 @@ function Get-SgPsMissingEnvironmentReason {
         if (-not $script:RequiredSettings.ContainsKey($name)) {
             throw "Unknown test environment capability '$name'."
         }
-        foreach ($key in $script:RequiredSettings[$name]) {
-            $value = $Environment[$name][$key]
-            if (-not $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace($value))) {
-                "$name.$key"
+        foreach ($setting in $script:RequiredSettings[$name]) {
+            $section, $key = $setting -split '\.', 2
+            $value = if ($Environment.ContainsKey($section)) { $Environment[$section][$key] }
+            if ($name -eq 'ActiveDirectoryControllerPair' -and @($value | Sort-Object -Unique).Count -lt 2) {
+                "$setting (at least two distinct controllers)"
+            }
+            elseif (-not $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace($value))) {
+                $setting
             }
         }
     })

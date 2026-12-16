@@ -2,7 +2,7 @@
     Name        = "Asset Management"
     Description = "Tests asset CRUD, find, edit, and discovery operations"
     Modules     = @("assets")
-    SetupModules = @("groups", "safeguard-ps", "users")
+    SetupModules = @("directories", "groups", "safeguard-ps", "users")
     Requires    = @()
     Tags        = @()
 
@@ -222,98 +222,52 @@
             -not $found
         }
 
-        # --- New-SafeguardAsset with DirectoryPassword (issue #601 regression) ---
-        # When the directory asset name does not match the domain name,
-        # New-SafeguardAsset should still resolve the directory by domain name.
+        $prefix = $Context.TestPrefix
+        $assetName = "${prefix}_DirPwdAsset"
+        $directoryName = "${prefix}_DirPwdDirectory"
+        $accountName = "${prefix}_DirPwdAccount"
+        $domain = "$($prefix.ToLowerInvariant())-dirpwd.example.invalid"
+        Remove-SgPsStaleTestObject -Collection Assets -Name $assetName
+        Remove-SgPsStaleTestObject -Collection Assets -Name $directoryName
+
+        # Other Directory supports synthetic accounts without a reachable domain controller.
+        $directory = Invoke-SafeguardMethod -Insecure Core POST Assets -Body @{
+            Name = $directoryName; NetworkAddress = $domain; AssetPartitionId = -1; PlatformId = 553
+            DirectoryAssetProperties = @{ DomainName = $domain; Domains = @(@{ DomainName = $domain }) }
+            ConnectionProperties = @{ ServiceAccountCredentialType = "None" }
+        }
+        $directoryId = $directory.Id
+        Register-SgPsTestCleanup -Description "Delete DirectoryPassword test directory" -Action ({
+            param($Ctx)
+            Remove-SafeguardAsset -Insecure $directoryId
+        }.GetNewClosure())
+
+        $account = New-SafeguardDirectoryAccount -Insecure $directoryId $accountName
+        $accountId = $account.Id
+        Register-SgPsTestCleanup -Description "Delete DirectoryPassword test account" -Action ({
+            param($Ctx)
+            Remove-SafeguardAssetAccount -Insecure -AccountToDelete $accountId
+        }.GetNewClosure())
+        Set-SafeguardAssetAccountPassword -Insecure -AccountToSet $accountId `
+            -NewPassword (ConvertTo-SecureString "DirPwdTest123!xyzABC" -AsPlainText -Force) | Out-Null
+
         Test-SgPsAssert "New-SafeguardAsset with DirectoryPassword resolves directory by domain name" {
-            # Find a directory asset to use
-            $directories = @(Invoke-SafeguardMethod -Insecure Core GET "Assets" `
-                -Parameters @{ filter = "IsDirectory eq true" })
-            if ($directories.Count -eq 0)
-            {
-                Write-Host "      SKIP: No directory assets on appliance" -ForegroundColor Yellow
-                return $true
-            }
-            $dir = $directories[0]
-            $dirId = $dir.Id
-            $originalName = $dir.Name
-            $domainName = ($dir.DirectoryAssetProperties.Domains |
-                Where-Object { $_.DomainName -eq $dir.DirectoryAssetProperties.ForestRootDomain } |
-                Select-Object -First 1).DomainName
-            if (-not $domainName)
-            {
-                $domainName = $dir.DirectoryAssetProperties.Domains[0].DomainName
-            }
-            if (-not $domainName)
-            {
-                Write-Host "      SKIP: Cannot determine domain name for directory '$originalName'" -ForegroundColor Yellow
-                return $true
-            }
-
-            # Find a service account under this directory
-            $accounts = @(Invoke-SafeguardMethod -Insecure Core GET "Assets/$dirId/Accounts" `
-                -Parameters @{ fields = "Id,Name" })
-            if ($accounts.Count -eq 0)
-            {
-                Write-Host "      SKIP: No accounts under directory '$originalName'" -ForegroundColor Yellow
-                return $true
-            }
-            $svcAccount = $accounts[0]
-
-            # Rename the directory so Name no longer matches the domain name
-            $prefix = $Context.TestPrefix
-            $renamedName = "${prefix}_RenamedDir"
-            $dirObj = Invoke-SafeguardMethod -Insecure Core GET "Assets/$dirId"
-            $dirObj.Name = $renamedName
-            Invoke-SafeguardMethod -Insecure Core PUT "Assets/$dirId" -Body $dirObj | Out-Null
-
-            # Register cleanup to restore original name immediately
-            $Context.SuiteData["DirId"] = $dirId
-            $Context.SuiteData["OriginalDirName"] = $originalName
-            Register-SgPsTestCleanup -Description "Restore directory name to '$originalName'" -Action {
+            $newAsset = New-SafeguardAsset -Insecure -DisplayName $assetName `
+                -Platform 521 -NetworkAddress "$($prefix.ToLowerInvariant())-dirpwd-asset.example.invalid" `
+                -ServiceAccountCredentialType "DirectoryPassword" -ServiceAccountDomainName $domain `
+                -ServiceAccountName $accountName -NoSshHostKeyDiscovery
+            $Context.SuiteData["DirPwdAssetId"] = $newAsset.Id
+            Register-SgPsTestCleanup -Description "Delete DirectoryPassword test asset" -Action {
                 param($Ctx)
-                try {
-                    $d = Invoke-SafeguardMethod -Insecure Core GET "Assets/$($Ctx.SuiteData['DirId'])"
-                    $d.Name = $Ctx.SuiteData['OriginalDirName']
-                    Invoke-SafeguardMethod -Insecure Core PUT "Assets/$($Ctx.SuiteData['DirId'])" -Body $d | Out-Null
-                } catch {}
+                Remove-SafeguardAsset -Insecure $Ctx.SuiteData['DirPwdAssetId']
             }
-
-            $assetName = "${prefix}_DirPwdAsset"
-            Remove-SgPsStaleTestObject -Collection "Assets" -Name $assetName
-            try
-            {
-                $newAsset = New-SafeguardAsset -Insecure -DisplayName $assetName `
-                    -Platform 521 -NetworkAddress "10.255.255.1" `
-                    -ServiceAccountCredentialType "DirectoryPassword" `
-                    -ServiceAccountDomainName $domainName `
-                    -ServiceAccountName $svcAccount.Name `
-                    -NoSshHostKeyDiscovery
-                $Context.SuiteData["DirPwdAssetId"] = $newAsset.Id
-
-                Register-SgPsTestCleanup -Description "Delete DirectoryPassword test asset" -Action {
-                    param($Ctx)
-                    try { Remove-SafeguardAsset -Insecure $Ctx.SuiteData['DirPwdAssetId'] } catch {}
-                }
-
-                $null -ne $newAsset.Id -and
-                    $newAsset.ConnectionProperties.ServiceAccountId -eq $svcAccount.Id
-            }
-            finally
-            {
-                # Restore directory name inline so subsequent tests are not affected
-                $dirObj2 = Invoke-SafeguardMethod -Insecure Core GET "Assets/$dirId"
-                $dirObj2.Name = $originalName
-                Invoke-SafeguardMethod -Insecure Core PUT "Assets/$dirId" -Body $dirObj2 | Out-Null
-            }
+            $null -ne $newAsset.Id -and $newAsset.ConnectionProperties.ServiceAccountId -eq $accountId
         }
 
         Test-SgPsAssert "DirectoryPassword asset persisted with correct service account" {
-            if (-not $Context.SuiteData.ContainsKey("DirPwdAssetId")) { return $true }
-            $prefix = $Context.TestPrefix
+            if (-not $Context.SuiteData["DirPwdAssetId"]) { throw "The DirectoryPassword test asset was not created." }
             $readback = Get-SafeguardAsset -Insecure $Context.SuiteData["DirPwdAssetId"]
-            $readback.Name -eq "${prefix}_DirPwdAsset" -and
-                $null -ne $readback.ConnectionProperties.ServiceAccountId
+            $readback.Name -eq $assetName -and $readback.ConnectionProperties.ServiceAccountId -eq $accountId
         }
     }
 

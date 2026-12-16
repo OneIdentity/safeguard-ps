@@ -234,19 +234,12 @@
         $dirSetting = $Context.Environment.DirectoryGroup.Directory
         $dirGroupName = $Context.Environment.DirectoryGroup.Group
         $dirDomain = $Context.Environment.DirectoryGroup.Domain
-        $directory = $null
-        $skipReason = $null
-        try { $directory = Get-SafeguardDirectoryIdentityProvider -Insecure $dirSetting } catch { $directory = $null }
-        if (-not $directory) {
-            $skipReason = "Directory identity provider '$dirSetting' not found"
-        }
-        elseif (@(Get-SafeguardUserGroup -Insecure | Where-Object { $_.Name -eq $dirGroupName -and $_.DirectoryProperties.DirectoryId -eq $directory.Id })) {
-            $skipReason = "Directory group '$dirGroupName' is already a Safeguard user group; refusing to modify it"
-        }
-
-        if ($skipReason) {
-            foreach ($n in $directoryNames) { Test-SgPsSkip $n $skipReason }
-            return
+        $directory = Get-SafeguardDirectoryIdentityProvider -Insecure $dirSetting
+        if (-not $directory.Id) { throw "DirectoryGroup.Directory did not resolve to an identity provider." }
+        if (@(Get-SafeguardUserGroup -Insecure | Where-Object {
+                $_.Name -eq $dirGroupName -and $_.DirectoryProperties.DirectoryId -eq $directory.Id
+            })) {
+            throw "DirectoryGroup.Group is already a Safeguard user group; refusing to modify it."
         }
 
         $dirId = $directory.Id
@@ -269,9 +262,9 @@
         # An isolated External Federation provider is a valid alternate primary provider for directory groups.
         $fedName = "$($Context.TestPrefix)_UGFed"
         Remove-SgPsStaleTestObject -Collection "IdentityProviders" -Name $fedName
-        $fedId = $null
+        $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+        $cert = $null
         try {
-            $rsa = [System.Security.Cryptography.RSA]::Create(2048)
             $req = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=$fedName", $rsa,
                 [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
             $cert = $req.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(30))
@@ -289,11 +282,12 @@
             $Context.SuiteData["FedId"] = $fedId
             Register-SgPsTestCleanup -Description "Delete test federation provider $fedName" -Action {
                 param($Ctx)
-                try { Invoke-SafeguardMethod -Insecure Core DELETE "IdentityProviders/$($Ctx.SuiteData['FedId'])" } catch {}
+                Invoke-SafeguardMethod -Insecure Core DELETE "IdentityProviders/$($Ctx.SuiteData['FedId'])"
             }
         }
-        catch {
-            Write-Host "    Could not create test federation provider: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        finally {
+            if ($cert) { $cert.Dispose() }
+            $rsa.Dispose()
         }
 
         $getSync = { (Get-SafeguardUserGroup -Insecure $Context.SuiteData["DirGroupId"]).DirectoryGroupSyncProperties }
@@ -322,8 +316,7 @@
         }
 
         if (-not $fedId) {
-            $fedNames = $directoryNames[2..11]
-            foreach ($n in $fedNames) { Test-SgPsSkip $n "Could not create a test External Federation provider" }
+            throw "The disposable External Federation provider did not return an ID."
         }
         else {
             Test-SgPsAssert "Create directory group with PrimaryAuthenticationProvider" {
@@ -399,7 +392,7 @@
         } -ExpectedMessage "Unable to find authentication provider"
         Test-SgPsAssert "Rejected provider edits leave settings unchanged" {
             $sync = & $getSync
-            $expected = if ($fedId) { $fedId } else { $dirId }
+            $expected = $fedId
             $sync.PrimaryAuthenticationProviderId -eq $expected
         }
 

@@ -104,98 +104,35 @@
             $logs -is [Array]
         }
 
-        # --- Detail lookup by Id (deterministic: fetch list first, then use first entry's ID) ---
-        # Note: Do not use @() wrapping here -- Invoke-SafeguardMethod returns Object[]
-        # and @() double-wraps it into a 1-element array containing the inner array.
+        # Runner authentication and initialization generate the baseline audit records.
+        function Get-RecentAuditLogId([string]$Type) {
+            $result = Get-SafeguardAuditLog -Insecure $Type -Hours 1
+            $entry = if ($result -is [Array] -and $result.Count) { $result[0] } else { $result }
+            if (-not $entry.LogId) { throw "No recent $Type audit entry with a LogId." }
+            [string]$entry.LogId
+        }
 
-        Test-SgPsAssert "Detail lookup for Logins by Id" {
-            $result = Get-SafeguardAuditLog -Insecure Logins -Minutes 60
-            if ($null -eq $result)
-            {
-                $result = Get-SafeguardAuditLog -Insecure Logins -Days 7
-            }
-            if ($null -ne $result)
-            {
-                $entry = if ($result -is [Array]) { $result[0] } else { $result }
-                $logId = [string]$entry.LogId
-                $detail = Get-SafeguardAuditLog -Insecure Logins -Id $logId
+        foreach ($type in "Logins", "Appliance") {
+            Test-SgPsAssert "Detail lookup for $type by Id" {
+                $logId = Get-RecentAuditLogId $type
+                $detail = Get-SafeguardAuditLog -Insecure $type -Id $logId
                 $null -ne $detail -and $detail.LogId -eq $logId
-            }
-            else
-            {
-                Write-Host "  (skipped -- no login audit data available)"
-                $true
             }
         }
 
-        Test-SgPsAssert "Detail lookup for Appliance by Id" {
-            $result = Get-SafeguardAuditLog -Insecure Appliance -Minutes 60
-            if ($null -eq $result)
-            {
-                $result = Get-SafeguardAuditLog -Insecure Appliance -Days 7
-            }
-            if ($null -ne $result)
-            {
-                $entry = if ($result -is [Array]) { $result[0] } else { $result }
-                $logId = [string]$entry.LogId
-                $detail = Get-SafeguardAuditLog -Insecure Appliance -Id $logId
-                $null -ne $detail -and $detail.LogId -eq $logId
-            }
-            else
-            {
-                Write-Host "  (skipped -- no appliance audit data available)"
-                $true
-            }
-        }
-
-        Test-SgPsAssert "Detail lookup for Patches by Id" {
-            $result = Get-SafeguardAuditLog -Insecure Patches -Days 30
-            $hasData = $null -ne $result -and (
-                ($result -is [Array] -and $result.Count -gt 0) -or
-                ($result -isnot [Array])
-            )
-            if ($hasData)
-            {
-                $entry = if ($result -is [Array]) { $result[0] } else { $result }
-                # Patches audit entries are keyed by LogId on 8.x and by Id on 9.0.
-                $logId = if ($entry.LogId) { [string]$entry.LogId } else { [string]$entry.Id }
-                if ([string]::IsNullOrEmpty($logId))
-                {
-                    Write-Host "  (skipped -- patch audit entry has no id field)"
-                    $true
-                }
-                else
-                {
-                    $detail = Get-SafeguardAuditLog -Insecure Patches -Id $logId
-                    $null -ne $detail -and (([string]$detail.LogId -eq $logId) -or ([string]$detail.Id -eq $logId))
-                }
-            }
-            else
-            {
-                Write-Host "  (skipped -- no patch audit data available)"
-                $true
+        $patchTest = "Detail lookup for Patches by Id"
+        if (Test-SgPsRequires -Capability PatchAuditHistory -Context $Context -TestName $patchTest) {
+            Test-SgPsAssert $patchTest {
+                $logId = $Context.Environment.AuditHistory.PatchLogId
+                $detail = Get-SafeguardAuditLog -Insecure Patches -Id $logId
+                $null -ne $detail -and (([string]$detail.LogId -eq $logId) -or ([string]$detail.Id -eq $logId))
             }
         }
 
         Test-SgPsAssert "Detail lookup with Fields filter" {
-            $result = Get-SafeguardAuditLog -Insecure Logins -Minutes 60
-            if ($null -eq $result)
-            {
-                $result = Get-SafeguardAuditLog -Insecure Logins -Days 7
-            }
-            if ($null -ne $result)
-            {
-                $entry = if ($result -is [Array]) { $result[0] } else { $result }
-                $logId = [string]$entry.LogId
-                $detail = Get-SafeguardAuditLog -Insecure Logins -Id $logId `
-                    -Fields "LogId","EventName"
-                $null -ne $detail -and $detail.LogId -eq $logId
-            }
-            else
-            {
-                Write-Host "  (skipped -- no login audit data available)"
-                $true
-            }
+            $logId = Get-RecentAuditLogId "Logins"
+            $detail = Get-SafeguardAuditLog -Insecure Logins -Id $logId -Fields "LogId","EventName"
+            $null -ne $detail -and $detail.LogId -eq $logId
         }
 
         # --- Error cases: -Id with unsupported log types ---

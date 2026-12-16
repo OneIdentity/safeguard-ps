@@ -2,7 +2,7 @@
     Name        = "Access Policy Session Properties"
     Description = "Session replacement, RDP overlays and reference resolution, API validation, and Add/Edit compatibility"
     Modules     = @("policies", "requests")
-    SetupModules = @("assets", "directories", "entitlements", "safeguard-ps", "users")
+    SetupModules = @("assets", "directories", "entitlements", "safeguard-ps", "sessionjoin", "users")
     Requires    = @()
     Tags        = @()
 
@@ -141,10 +141,6 @@
         $Context.SuiteData["DesktopDefaults"] = Get-SafeguardAccessPolicySessionProperty -Insecure $Context.SuiteData["DesktopId"] |
             ConvertTo-Json -Depth 100 -Compress
 
-        # Connection-policy discovery has no dedicated public cmdlet.
-        $Context.SuiteData["ConnectionPolicy"] = Invoke-SafeguardMethod -Insecure Core GET "Cluster/SessionModules/ConnectionPolicies" |
-            Where-Object { $_.Protocol -eq "Rdp" -and -not $_.IsPolicyDisabled -and $_.PolicyCapabilities -contains "SppInitiated" } |
-            Select-Object -First 1
     }
 
     Execute = {
@@ -160,6 +156,19 @@
         $account = $Context.SuiteData["Account"]
         $otherAccount = $Context.SuiteData["OtherHostShared"]
 
+        $linkedRdpTests = @(
+            "Access requests carry the policy wallpaper setting for the session module"
+            "Connection leaves update independently using the stored partner value"
+            "Copy preserves valid session connection references without changing the source"
+            "API-shaped session connection fields persist without convenience lookups"
+        )
+        $connection = if (Test-SgPsRequires -Capability LinkedSpsRdp -Context $Context -TestName $linkedRdpTests) {
+            Import-Module (Join-Path $PSScriptRoot "SessionTestHelpers.psm1")
+            Get-SgPsTestLinkedRdpPolicy -PolicyId $Context.Environment.Sps.LinkedRdpPolicy
+        }
+
+        Remove-SgPsStaleTestObject -Collection AccessPolicies -Name "$($Context.TestPrefix)_AdvancedSession"
+        Remove-SgPsStaleTestObject -Collection AccessPolicies -Name "$($Context.TestPrefix)_AdvancedWallpaper"
         $advanced = Add-SafeguardAccessPolicy -Insecure $Context.SuiteData["RoleId"] "$($Context.TestPrefix)_AdvancedSession" RDPApp `
             -ScopeAccounts $account.Id -RdpApplicationHostAsset $hostAsset.Id -RdpApplicationHostAccount $account.Id `
             -RdpApplicationDisplayName "Advanced application" `
@@ -191,7 +200,6 @@
         Set-SafeguardAssetAccountPassword -Insecure -AccountToSet $otherAccount.Id `
             -NewPassword (ConvertTo-SecureString "Wallpaper123!xyzABC" -AsPlainText -Force) | Out-Null
         $wallpaperParameters = @{ ScopeAccounts = @($otherAccount.Id); RdpShowWallpaper = $true }
-        $connection = $Context.SuiteData["ConnectionPolicy"]
         if ($connection) {
             $wallpaperParameters.SessionModuleConnectionId = $connection.SessionModuleConnectionId
             $wallpaperParameters.SessionConnectionPolicyRef = $connection.Id
@@ -217,9 +225,13 @@
                 ($read.SessionProperties.RemoteDesktopApplicationProperties | ConvertTo-Json -Depth 100 -Compress) -eq $rdpBefore
         }
         if ($connection) {
-            Test-SgPsAssert "Access requests carry the policy wallpaper setting for the session module" {
+            Test-SgPsAssert $linkedRdpTests[0] {
                 $token = Connect-SgPsTestUser -Username $names.User -Password "SessionProps123!xyzABC"
                 $userConnection = @{ Appliance = $Context.Appliance; AccessToken = $token; Insecure = $true }
+                Register-SgPsTestCleanup -Description "Disconnect wallpaper requester" -Action ({
+                    param($Ctx)
+                    Disconnect-Safeguard @userConnection
+                }.GetNewClosure())
                 $observed = foreach ($show in $true, $false) {
                     Edit-SafeguardAccessPolicy -Insecure $wallpaperId -RdpShowWallpaper $show | Out-Null
                     $request = New-SafeguardAccessRequest @userConnection -AssetToUse $otherHost.Id -AccountToUse $otherAccount.Id `
@@ -233,12 +245,9 @@
                 }
                 @($observed | Where-Object { $_ -eq $true }).Count -eq 2
             }
-        } else {
-            Test-SgPsSkip "Access request wallpaper setting" "No enabled SPP-initiated RDP connection fixture"
         }
-        $connection = $Context.SuiteData["ConnectionPolicy"]
         if ($connection) {
-            Test-SgPsAssert "Connection leaves update independently using the stored partner value" {
+            Test-SgPsAssert $linkedRdpTests[1] {
                 Edit-SafeguardAccessPolicy -Insecure $advancedId -SessionModuleConnectionId $connection.SessionModuleConnectionId | Out-Null
                 Edit-SafeguardAccessPolicy -Insecure $advancedId -SessionConnectionPolicyRef $connection.Id | Out-Null
                 $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
@@ -247,7 +256,7 @@
                     $read.InvalidConnectionPolicy -eq $false -and
                     ($read.SessionProperties.RemoteDesktopApplicationProperties | ConvertTo-Json -Depth 100 -Compress) -eq $rdpBefore
             }
-            Test-SgPsAssert "Copy preserves valid session connection references without changing the source" {
+            Test-SgPsAssert $linkedRdpTests[2] {
                 $source = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId" -JsonOutput
                 $copy = Copy-SafeguardAccessPolicy -Insecure $advancedId -TargetEntitlement $Context.SuiteData["OtherRoleId"]
                 $copyId = $copy.Id
@@ -261,8 +270,6 @@
                     ($read.SessionProperties.RemoteDesktopApplicationProperties | ConvertTo-Json -Depth 100 -Compress) -eq $rdpBefore -and
                     (Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId" -JsonOutput) -eq $source
             }
-        } else {
-            Test-SgPsSkip "Advanced valid connection update/copy" "No enabled SPP-initiated RDP connection fixture"
         }
         Test-SgPsAssert "Null connection ID and empty reference clear only those leaves" {
             Edit-SafeguardAccessPolicy -Insecure $advancedId -SessionModuleConnectionId $null -SessionConnectionPolicyRef "" | Out-Null
@@ -281,14 +288,16 @@
             $read = Invoke-SafeguardMethod -Insecure Core GET "AccessPolicies/$advancedId"
             $updated.InvalidConnectionPolicy -eq $true -and $read.InvalidConnectionPolicy -eq $true
         }
-        if (Test-SgPsRequires -Capability SessionTarget -Context $Context -TestName "Advanced target session launch") {
+        $sshTest = "Advanced connection references support an actual SSH target session"
+        if (Test-SgPsRequires -Capability SessionTarget -Context $Context -TestName $sshTest) {
             $sessionTarget = $Context.Environment.SessionTarget
-            Test-SgPsAssert "Advanced connection references support an actual SSH target session" {
+            Test-SgPsAssert $sshTest {
                 $target = Get-SafeguardPolicyAccount -Insecure -AssetToGet $sessionTarget.Asset -AccountToGet $sessionTarget.Account
                 $sshConnection = Invoke-SafeguardMethod -Insecure Core GET "Cluster/SessionModules/ConnectionPolicies" |
                     Where-Object { $_.Protocol -eq "Ssh" -and -not $_.IsPolicyDisabled -and $_.PolicyCapabilities -contains "SppInitiated" } |
                     Select-Object -First 1
                 if (-not $sshConnection) { throw "No enabled SPP-initiated SSH connection is provisioned" }
+                Remove-SgPsStaleTestObject -Collection AccessPolicies -Name "$($Context.TestPrefix)_AdvancedSsh"
                 $sshPolicy = Add-SafeguardAccessPolicy -Insecure $Context.SuiteData["RoleId"] "$($Context.TestPrefix)_AdvancedSsh" Ssh `
                     -ScopeAccounts $target.Id -ChangePasswordAfterCheckin $false `
                     -SessionModuleConnectionId $sshConnection.SessionModuleConnectionId -SessionConnectionPolicyRef $sshConnection.Id
@@ -303,6 +312,10 @@
                 }
                 $token = Connect-SgPsTestUser -Username $names.User -Password "SessionProps123!xyzABC"
                 $userConnection = @{ Appliance = $Context.Appliance; AccessToken = $token; Insecure = $true }
+                Register-SgPsTestCleanup -Description "Disconnect SSH requester" -Action ({
+                    param($Ctx)
+                    Disconnect-Safeguard @userConnection
+                }.GetNewClosure())
                 $request = New-SafeguardAccessRequest @userConnection -AssetToUse $target.Asset.Id -AccountToUse $target.Id -AccessRequestType Ssh -AllFields -NoClipboard
                 try {
                     $url = Get-SafeguardAccessRequestSshUrl @userConnection $request.Id
@@ -505,7 +518,6 @@
                 $edit.Parameters["AccessPolicyObject"].ParameterSets["Object"].ValueFromPipeline
         }
 
-        $connectionPolicy = $Context.SuiteData["ConnectionPolicy"]
         Test-SgPsAssert "A desktop getter object round-trips with its default application subobject" {
             $properties = Get-SafeguardAccessPolicySessionProperty -Insecure $desktopId
             $updated = Set-SafeguardAccessPolicySessionProperty -Insecure $desktopId -SessionProperties $properties
@@ -513,20 +525,19 @@
             $updated.Id -eq $desktopId -and
                 ($readback | ConvertTo-Json -Depth 100 -Compress) -ceq ($properties | ConvertTo-Json -Depth 100 -Compress)
         }
-        if ($connectionPolicy) {
+        if ($connection) {
             $connectionProperties = @{
-                SessionModuleConnectionId = $connectionPolicy.SessionModuleConnectionId
-                SessionConnectionPolicyRef = $connectionPolicy.Id; RdpShowWallpaper = $true
+                SessionModuleConnectionId = $connection.SessionModuleConnectionId
+                SessionConnectionPolicyRef = $connection.Id; RdpShowWallpaper = $true
             }
-            Test-SgPsAssert "API-shaped session connection fields persist without convenience lookups" {
+            Test-SgPsAssert $linkedRdpTests[3] {
                 $updated = Set-SafeguardAccessPolicySessionProperty -Insecure $desktopId -SessionProperties $connectionProperties
                 $readback = Get-SafeguardAccessPolicySessionProperty -Insecure $desktopId
-                $updated.SessionProperties.SessionModuleConnectionId -eq $connectionPolicy.SessionModuleConnectionId -and
-                    $readback.SessionModuleConnectionId -eq $connectionPolicy.SessionModuleConnectionId -and
-                    $readback.SessionConnectionPolicyRef -eq $connectionPolicy.Id -and $readback.RdpShowWallpaper -eq $true
+                $updated.SessionProperties.SessionModuleConnectionId -eq $connection.SessionModuleConnectionId -and
+                    $readback.SessionModuleConnectionId -eq $connection.SessionModuleConnectionId -and
+                    $readback.SessionConnectionPolicyRef -eq $connection.Id -and $readback.RdpShowWallpaper -eq $true
             }
         } else {
-            Test-SgPsSkip "API-shaped session connection fields persist without convenience lookups" "No enabled SPP-initiated RDP connection policy"
             Set-SafeguardAccessPolicySessionProperty -Insecure $desktopId -SessionProperties @{ RdpShowWallpaper = $true } | Out-Null
         }
         Test-SgPsAssert "An empty session object resets omitted top-level fields rather than retaining old settings" {

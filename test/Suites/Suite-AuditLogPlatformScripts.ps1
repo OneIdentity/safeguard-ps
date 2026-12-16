@@ -2,60 +2,48 @@
     Name        = "AuditLogPlatformScripts"
     Description = "Tests platform script change audit log cmdlet"
     Modules     = @("auditlog")
+    SetupModules = @("customplatforms")
     Requires    = @()
-    Tags        = @("readonly")
+    Tags        = @()
 
     Setup = {
         param($Context)
-        # PlatformScripts audit requires AssetAdmin role (test runner provides this)
-        $Context.SuiteData["HasData"] = $false
-        try
-        {
-            $scripts = Get-SafeguardAuditLogPlatformScript -Insecure
-            if ($null -ne $scripts -and $scripts -is [Array] -and $scripts.Count -gt 0)
-            {
-                $Context.SuiteData["HasData"] = $true
-                $Context.SuiteData["FirstEntry"] = $scripts[0]
-                $Context.SuiteData["PlatformId"] = [int]$scripts[0].PlatformId
-                $Context.SuiteData["LogId"] = [string]$scripts[0].Id
-            }
-            elseif ($null -ne $scripts -and $scripts -isnot [Array])
-            {
-                $Context.SuiteData["HasData"] = $true
-                $Context.SuiteData["FirstEntry"] = $scripts
-                $Context.SuiteData["PlatformId"] = [int]$scripts.PlatformId
-                $Context.SuiteData["LogId"] = [string]$scripts.Id
-            }
-            $Context.SuiteData["HasAccess"] = $true
+        Import-Module (Join-Path $PSScriptRoot "AuditTestHelpers.psm1")
+        $name = "$($Context.TestPrefix)_AuditPlatform"
+        Remove-SgPsStaleTestObject -Collection Platforms -Name $name
+        $platform = New-SafeguardCustomPlatform -Insecure $name
+        $Context.SuiteData["PlatformId"] = $platform.Id
+        Register-SgPsTestCleanup -Description "Delete audit custom platform" -Action {
+            param($Ctx)
+            Remove-SafeguardCustomPlatform -Insecure $Ctx.SuiteData["PlatformId"] -ForceDelete
         }
-        catch
-        {
-            if ($_ -match "403")
-            {
-                $Context.SuiteData["HasAccess"] = $false
-                Write-Host "  WARNING: No access to PlatformScripts audit (requires AssetAdmin)"
-            }
-            else
-            {
-                throw
-            }
+        $source = Join-Path $PSScriptRoot "..\TestData\GenericLinuxWithSSHKeySupport.json"
+        $scriptId = ($name -replace '[^a-zA-Z0-9]', '')
+        $scriptFile = Join-Path ([System.IO.Path]::GetTempPath()) "$name.json"
+        try {
+            (Get-Content -LiteralPath $source -Raw).Replace('ExampleLinuxScript', $scriptId) |
+                Set-Content -LiteralPath $scriptFile -NoNewline
+            Import-SafeguardCustomPlatformScript -Insecure $platform.Id -ScriptFile $scriptFile | Out-Null
         }
+        finally {
+            if (Test-Path -LiteralPath $scriptFile) { Remove-Item -LiteralPath $scriptFile -Force }
+        }
+        $audit = Wait-SgPsTestAuditEntry -Description "the test platform script import" -ReadEntry {
+            $result = Get-SafeguardAuditLogPlatformScript -Insecure -PlatformId $platform.Id
+            foreach ($entry in $result) { if ($entry.Id) { return $entry } }
+        }
+        $Context.SuiteData["LogId"] = [string]$audit.Id
     }
 
     Execute = {
         param($Context)
 
         # =======================================================
-        # Access check -- skip all if no permissions
+        # Access check
         # =======================================================
 
         Test-SgPsAssert "Has access to PlatformScripts audit endpoint" {
-            if (-not $Context.SuiteData["HasAccess"])
-            {
-                Write-Host "  (skipped -- insufficient permissions)"
-                return $true
-            }
-            $true
+            $null -ne (Get-SafeguardAuditLogPlatformScript -Insecure -PlatformId $Context.SuiteData["PlatformId"])
         }
 
         # =======================================================
@@ -63,27 +51,23 @@
         # =======================================================
 
         Test-SgPsAssert "List returns array or empty" {
-            if (-not $Context.SuiteData["HasAccess"]) { return $true }
             $result = Get-SafeguardAuditLogPlatformScript -Insecure
             $null -eq $result -or $result -is [Array] -or $result -is [PSCustomObject]
         }
 
         Test-SgPsAssert "List with QueryFilter" {
-            if (-not $Context.SuiteData["HasAccess"]) { return $true }
             $result = Get-SafeguardAuditLogPlatformScript -Insecure `
                 -QueryFilter "PlatformDisplayName contains 'Linux'"
             $null -eq $result -or $result -is [Array] -or $result -is [PSCustomObject]
         }
 
         Test-SgPsAssert "List with Fields" {
-            if (-not $Context.SuiteData["HasAccess"]) { return $true }
             $result = Get-SafeguardAuditLogPlatformScript -Insecure `
                 -Fields "Id","LogTime","PlatformId","PlatformDisplayName"
             $null -eq $result -or $result -is [Array] -or $result -is [PSCustomObject]
         }
 
         Test-SgPsAssert "List with JsonOutput" {
-            if (-not $Context.SuiteData["HasAccess"]) { return $true }
             $json = Get-SafeguardAuditLogPlatformScript -Insecure -JsonOutput
             $null -eq $json -or $json -is [string]
         }
@@ -93,11 +77,6 @@
         # =======================================================
 
         Test-SgPsAssert "ByPlatform returns results for known platform" {
-            if (-not $Context.SuiteData["HasData"])
-            {
-                Write-Host "  (skipped -- no platform script audit data)"
-                return $true
-            }
             $pid2 = $Context.SuiteData["PlatformId"]
             $result = Get-SafeguardAuditLogPlatformScript -Insecure -PlatformId $pid2
             $null -ne $result -and
@@ -105,11 +84,6 @@
         }
 
         Test-SgPsAssert "ByPlatform all entries have matching PlatformId" {
-            if (-not $Context.SuiteData["HasData"])
-            {
-                Write-Host "  (skipped -- no platform script audit data)"
-                return $true
-            }
             $pid2 = $Context.SuiteData["PlatformId"]
             $result = Get-SafeguardAuditLogPlatformScript -Insecure -PlatformId $pid2
             $entries = if ($result -is [Array]) { $result } else { @($result) }
@@ -122,11 +96,6 @@
         }
 
         Test-SgPsAssert "ByPlatform with QueryFilter" {
-            if (-not $Context.SuiteData["HasData"])
-            {
-                Write-Host "  (skipped -- no platform script audit data)"
-                return $true
-            }
             $pid2 = $Context.SuiteData["PlatformId"]
             $result = Get-SafeguardAuditLogPlatformScript -Insecure -PlatformId $pid2 `
                 -QueryFilter "PlatformDisplayName ne 'nonexistent'"
@@ -138,11 +107,6 @@
         # =======================================================
 
         Test-SgPsAssert "Detail returns script content" {
-            if (-not $Context.SuiteData["HasData"])
-            {
-                Write-Host "  (skipped -- no platform script audit data)"
-                return $true
-            }
             $pid2 = $Context.SuiteData["PlatformId"]
             $lid = $Context.SuiteData["LogId"]
             $detail = Get-SafeguardAuditLogPlatformScript -Insecure `
@@ -152,11 +116,6 @@
         }
 
         Test-SgPsAssert "Detail returns non-empty content" {
-            if (-not $Context.SuiteData["HasData"])
-            {
-                Write-Host "  (skipped -- no platform script audit data)"
-                return $true
-            }
             $pid2 = $Context.SuiteData["PlatformId"]
             $lid = $Context.SuiteData["LogId"]
             $detail = Get-SafeguardAuditLogPlatformScript -Insecure `
@@ -166,11 +125,6 @@
         }
 
         Test-SgPsAssert "Detail with JsonOutput returns string" {
-            if (-not $Context.SuiteData["HasData"])
-            {
-                Write-Host "  (skipped -- no platform script audit data)"
-                return $true
-            }
             $pid2 = $Context.SuiteData["PlatformId"]
             $lid = $Context.SuiteData["LogId"]
             $result = Get-SafeguardAuditLogPlatformScript -Insecure `
@@ -183,11 +137,6 @@
         # =======================================================
 
         Test-SgPsAssert "Raw returns script content" {
-            if (-not $Context.SuiteData["HasData"])
-            {
-                Write-Host "  (skipped -- no platform script audit data)"
-                return $true
-            }
             $pid2 = $Context.SuiteData["PlatformId"]
             $lid = $Context.SuiteData["LogId"]
             $rawContent = Get-SafeguardAuditLogPlatformScript -Insecure `
