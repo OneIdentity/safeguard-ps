@@ -348,6 +348,8 @@ function Resolve-SafeguardThingId
 Use direct ID lookup when possible. When name filters are unreliable, follow
 `reasoncodes.psm1` and fall back from `Name ieq` to `q`.
 
+Add the new resolver's cases to `test/Unit/<module>/resolve.Tests.ps1` (see `test/README.md`).
+
 ## 5. Pipeline Support Template
 
 Functions with `ValueFromPipeline=$true` must use `begin {}` and `process {}`.

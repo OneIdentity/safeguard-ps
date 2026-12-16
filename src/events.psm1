@@ -51,7 +51,7 @@ function Resolve-Event
                 }
             }
 
-            $local:Events = ($local:Events | Sort-Object -Property Name)
+            $local:Events = @($local:Events | Sort-Object -Property Name)
 
             if (($local:Events).Count -eq 0)
             {

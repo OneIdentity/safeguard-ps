@@ -114,6 +114,9 @@ or `-ChangedSince`.
 
 Internal helpers use the same per-module layout. Test them directly when the checkout module makes
 them available, or use Pester's `InModuleScope` for private functions in `safeguard-ps.psm1`.
+Each module's `Resolve-*` helpers are tested in `test/Unit/<module>/resolve.Tests.ps1`. Cover the
+ID and `.Id` pass-through, the name lookup request, a single unwrapped result, and the none-found and
+ambiguous errors, plus any partition or qualified-name scoping and filter escaping the helper does.
 Use in-memory streams for SSE parsing and mock the REST boundary for request and response tests.
 
 ### Contract tests
