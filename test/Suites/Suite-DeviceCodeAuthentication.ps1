@@ -121,7 +121,7 @@
         # Best-effort scripted browser-side approval. Drives the rSTS UserLogin/LoginController
         # pattern (mirroring the non-interactive PKCE implementation) and submits the captured
         # user code for the device verification. Net-new and brittle by design -- any failure
-        # propagates so the caller degrades to Test-SgPsSkip.
+        # propagates to the opted-in assertion.
         function Approve-SgPsDeviceVerification {
             param($Appliance, $ProviderId, $Username, $PasswordPlain, $UserCode)
 
@@ -285,28 +285,17 @@
             $text -match "expires in"
         }
 
-        # -- Optional true E2E: scripted local/no-MFA approval ----------------------------
-        # Opt-in only -- scripted no-human device approval is net-new and brittle. Enable it
-        # with DeviceCode.Enabled and a local, no-MFA admin. Any failure degrades to a skip
-        # so the guaranteed baseline coverage above always stands.
-        if (Test-SgPsRequires -Capability DeviceCode -Context $Context -TestName "Device-code scripted approval E2E") {
-            $e2eToken = $null
-            $e2eError = $null
-            try {
-                $e2eToken = (Approve-SgPsDeviceCodeE2E -Context $Context)
-            }
-            catch {
-                $e2eError = $_.Exception.Message
-            }
-
-            if ($null -eq $e2eToken -or [string]::IsNullOrWhiteSpace([string]$e2eToken)) {
-                $reason = if ($e2eError) { $e2eError } else { "Scripted approval did not yield a token" }
-                Test-SgPsSkip "Device-code scripted approval E2E" $reason
-            }
-            else {
-                Test-SgPsAssert "Device-code scripted approval yields a usable token" {
+        $approvalTest = "Device-code scripted approval yields a usable token"
+        if (Test-SgPsRequires -Capability DeviceCode -Context $Context -TestName $approvalTest) {
+            Test-SgPsAssert $approvalTest {
+                $e2eToken = Approve-SgPsDeviceCodeE2E -Context $Context
+                if ([string]::IsNullOrWhiteSpace($e2eToken)) { throw "Scripted approval did not yield a token." }
+                try {
                     $status = Invoke-SafeguardMethod -Insecure -AccessToken $e2eToken Appliance GET "ApplianceStatus"
                     $null -ne $status
+                }
+                finally {
+                    Disconnect-Safeguard -Insecure -Appliance $Context.Appliance -AccessToken $e2eToken
                 }
             }
         }

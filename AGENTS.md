@@ -93,7 +93,10 @@ Fixtures shared by several suites live in helper modules beside them in `test/Su
 (for example `PolicyTestHelpers.psm1`).
 Offline `test/Unit/_common/suite-metadata.Tests.ps1` checks module names, literal
 Safeguard command ownership (including named suite helper modules), capability names, and tags. Read settings from
-`$Context.Environment` and use `Test-SgPsRequires` for per-test checks. See `test/README.md` for the vocabulary and
+`$Context.Environment` and use `Test-SgPsRequires` for per-test checks. Suites must create
+their own appliance-side fixtures from bootstrap credentials; reserve requirements for external
+systems or explicit lab opt-ins. Pre-clean named fixtures and register cleanup immediately.
+Do not silently skip when configured fixtures are invalid. See `test/README.md` for the vocabulary and
 `core-smoke` subset. Preview targeted E2E runs without an appliance with `-ListOnly`
 and `-Module`, `-Tag`, or `-ChangedSince <gitref>`. Both listings flag missing whole-suite
 requirements without connecting. Optional suites require `-Suite`;

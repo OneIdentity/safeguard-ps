@@ -2,7 +2,7 @@
     Name        = "Access Policy RDP Application Host"
     Description = "Add/Edit RDP application host asset and login account conveniences with local and directory login accounts"
     Modules     = @("policies")
-    SetupModules = @("assets", "directories", "entitlements", "safeguard-ps")
+    SetupModules = @("assetpartitions", "assets", "directories", "entitlements", "safeguard-ps")
     Requires    = @()
     Tags        = @()
 
@@ -86,17 +86,6 @@
             Remove-SafeguardEntitlement -Insecure $Ctx.SuiteData["RoleId"]
         }
 
-        # An existing Active Directory account adds coverage for a real domain; it is referenced but never modified.
-        $adAsset = @(Get-SafeguardDirectory -Insecure -Fields Id,Name,PlatformDisplayName,Disabled |
-            Where-Object { $_.PlatformDisplayName -eq "Active Directory" -and -not $_.Disabled })
-        foreach ($candidate in $adAsset) {
-            $adAccount = @(Get-SafeguardDirectoryAccount -Insecure $candidate.Id | Where-Object { -not $_.Disabled }) | Select-Object -First 1
-            if ($adAccount) {
-                $Context.SuiteData["AdAsset"] = $candidate
-                $Context.SuiteData["AdAccount"] = $adAccount
-                break
-            }
-        }
     }
 
     Execute = {
@@ -190,10 +179,36 @@
                 $rdp.ApplicationHostLoginAccount.Asset.Name -eq $names.Dir
         }
 
-        $adAsset = $Context.SuiteData["AdAsset"]
-        $adAccount = $Context.SuiteData["AdAccount"]
-        if ($adAccount) {
-            Test-SgPsAssert "Add RDP stored-login conveniences resolve an existing Active Directory account" {
+        $adTests = @(
+            "Add RDP stored-login conveniences resolve an Active Directory account"
+            "Add RDP Active Directory login resolution persists"
+            "Edit RDP host convenience keeps an Active Directory login when the host changes"
+        )
+        if (Test-SgPsRequires -Capability ActiveDirectory -Context $Context -TestName $adTests) {
+            $ad = $Context.Environment.ActiveDirectory
+            $adName = "$($Context.TestPrefix)_RdpHost_Ad"
+            $partitionName = "$($Context.TestPrefix)_RdpHost_AdPartition"
+            Remove-SgPsStaleTestObject -Collection Assets -Name $adName
+            Remove-SgPsStaleTestObject -Collection AssetPartitions -Name $partitionName
+            $partition = New-SafeguardAssetPartition -Insecure -Name $partitionName
+            $partitionId = $partition.Id
+            Register-SgPsTestCleanup -Description "Delete RDP Active Directory partition" -Action ({
+                param($Ctx)
+                Remove-SafeguardAssetPartition -Insecure $partitionId
+            }.GetNewClosure())
+            $adAsset = New-SafeguardDirectory -Insecure -DisplayName $adName -AssetPartitionId $partitionId `
+                -ServiceAccountDomainName $ad.Domain -ServiceAccountName $ad.Username `
+                -ServiceAccountPassword (ConvertTo-SecureString $ad.Password -AsPlainText -Force)
+            $adAssetId = $adAsset.Id
+            Register-SgPsTestCleanup -Description "Delete RDP Active Directory asset and its service account record" -Action ({
+                param($Ctx)
+                Remove-SafeguardAsset -Insecure -AssetToDelete $adAssetId -AssetPartitionId $partitionId
+            }.GetNewClosure())
+            $adAccountId = $adAsset.ConnectionProperties.ServiceAccountId
+            if (-not $adAccountId) { throw "The disposable Active Directory asset did not return a service account ID." }
+            $adAccount = Get-SafeguardDirectoryAccount -Insecure $adAssetId $adAccountId
+
+            Test-SgPsAssert $adTests[0] {
                 $policy = New-RdpApplicationPolicy $names.AddAd @{
                     RdpApplicationHostAsset = $hostAsset.Id; RdpApplicationHostAccount = "$($adAsset.Name)\$($adAccount.Name)"
                     RdpApplicationDisplayName = "Active Directory login"; RdpApplicationAlias = "ad-login"
@@ -202,23 +217,17 @@
                 Test-RdpHostReference -Rdp $policy.SessionProperties.RemoteDesktopApplicationProperties `
                     -AssetId $hostAsset.Id -AccountId $adAccount.Id -LoginAssetId $adAsset.Id
             }
-            Test-SgPsAssert "Add RDP Active Directory login resolution persists" {
+            Test-SgPsAssert $adTests[1] {
                 $rdp = Get-RdpProperties $Context.SuiteData["AddAdId"]
                 (Test-RdpHostReference -Rdp $rdp -AssetId $hostAsset.Id -AccountId $adAccount.Id -LoginAssetId $adAsset.Id) -and
                     $rdp.ApplicationHostLoginAccount.AccountType -eq "Directory" -and $rdp.ApplicationAlias -eq "ad-login"
             }
-            Test-SgPsAssert "Edit RDP host convenience keeps an Active Directory login when the host changes" {
+            Test-SgPsAssert $adTests[2] {
                 $policyId = $Context.SuiteData["AddAdId"]
                 $updated = Edit-SafeguardAccessPolicy -Insecure $policyId -RdpApplicationHostAsset $otherHost.Id
                 (Test-RdpHostReference -Rdp $updated.SessionProperties.RemoteDesktopApplicationProperties `
                     -AssetId $otherHost.Id -AccountId $adAccount.Id -LoginAssetId $adAsset.Id) -and
                     (Test-RdpHostReference -Rdp (Get-RdpProperties $policyId) -AssetId $otherHost.Id -AccountId $adAccount.Id -LoginAssetId $adAsset.Id)
-            }
-        } else {
-            foreach ($label in "Add RDP stored-login conveniences resolve an existing Active Directory account",
-                "Add RDP Active Directory login resolution persists",
-                "Edit RDP host convenience keeps an Active Directory login when the host changes") {
-                Test-SgPsSkip $label "No enabled Active Directory asset with an enabled account"
             }
         }
 

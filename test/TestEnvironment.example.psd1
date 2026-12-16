@@ -9,6 +9,8 @@
         Address = ''
         # User = 'admin'
         Password = ''
+        LinkedRdpPolicy = '' # ID of an enabled SPP-initiated RDP policy with credential injection on trusted SPS.
+        RdpConnection = ''   # SPS connection key for a disposable RDP rule; enables the transaction validation test.
     }
     ActiveDirectory = @{
         Domain = ''
@@ -22,7 +24,7 @@
         Password = ''
     }
     KeyDiscoveryTarget = @{
-        Account = '' # Account name or ID (quoted); blank permits appliance auto-detection.
+        Account = '' # Account name or ID (quoted) on a reachable authorized-key discovery target.
     }
     DirectoryGroup = @{
         Directory = '' # Existing directory identity provider name or ID (quoted).
@@ -36,6 +38,15 @@
     }
     DeviceCode = @{
         Enabled = $false # Scripted approval requires a local admin with no MFA.
+    }
+    InteractiveConsole = @{
+        Enabled = $false # Opt in only when running in a terminal that supports clearing the screen.
+    }
+    AuditHistory = @{
+        PatchLogId = ''      # Existing patch audit record ID; the tests never patch the appliance.
+        SessionRequestId = '' # Request ID for a recorded session.
+        SessionId = ''        # Session ID within that request (quoted).
+        DiscoveryLogId = ''   # Account discovery audit record with discovered accounts.
     }
     ApiKeyTarget = @{
         Asset = ''            # Existing supporting asset name or ID (quoted).

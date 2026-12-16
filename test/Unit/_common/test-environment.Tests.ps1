@@ -7,7 +7,8 @@ BeforeAll {
         'SGPS_APPLIANCE', 'SGPS_ADMIN_USERNAME', 'SGPS_ADMIN_PASSWORD',
         'SGPS_SPS_APPLIANCE', 'SGPS_SPS_USER', 'SGPS_SPS_PASSWORD',
         'SGPS_DIRECTORY_DOMAIN', 'SGPS_DIRECTORY_USERNAME', 'SGPS_DIRECTORY_PASSWORD',
-        'SGPS_DIRECTORY_CONTROLLERS', 'SGPS_DEVICECODE_E2E'
+        'SGPS_DIRECTORY_CONTROLLERS', 'SGPS_DEVICECODE_E2E',
+        'SGPS_SPS_LINKED_RDP_POLICY', 'SGPS_SPS_RDP_CONNECTION', 'SGPS_INTERACTIVE_CONSOLE'
     )
 }
 
@@ -81,6 +82,26 @@ Describe 'Integration test environment' {
         Get-SgPsMissingEnvironmentReason -Environment $environment -Capability ActiveDirectory | Should -BeNullOrEmpty
     }
 
+    It 'Checks the required controller count without gating AD DNS discovery' {
+        $env:SGPS_DIRECTORY_CONTROLLERS = 'primary.test, PRIMARY.test'
+        $environment = Import-SgPsTestEnvironment -EnvironmentFile $script:File
+        Get-SgPsMissingEnvironmentReason -Environment $environment -Capability ActiveDirectoryController | Should -BeNullOrEmpty
+        Get-SgPsMissingEnvironmentReason -Environment $environment -Capability ActiveDirectoryControllerPair |
+            Should -Match 'ActiveDirectory\.Controllers \(at least two distinct controllers\)'
+        $env:SGPS_DIRECTORY_CONTROLLERS = $null
+        $environment = Import-SgPsTestEnvironment -EnvironmentFile $script:File
+        Get-SgPsMissingEnvironmentReason -Environment $environment -Capability ActiveDirectoryControllerPair | Should -BeNullOrEmpty
+    }
+
+    It 'Separates linked RDP references from SPS API credentials and connection mutation' {
+        $env:SGPS_SPS_LINKED_RDP_POLICY = 'lab-policy-id'
+        $environment = Import-SgPsTestEnvironment -EnvironmentFile $script:File -RunnerParameters @{ SpsPassword = '' }
+        $environment.Sps.LinkedRdpPolicy | Should -Be 'lab-policy-id'
+        Get-SgPsMissingEnvironmentReason -Environment $environment -Capability LinkedSpsRdp | Should -BeNullOrEmpty
+        Get-SgPsMissingEnvironmentReason -Environment $environment -Capability Sps,SpsRdpConnection |
+            Should -Be 'Missing test environment settings: Sps.Password, Sps.RdpConnection (see TestEnvironment.example.psd1)'
+    }
+
     It 'Rejects explicit missing files and invalid settings without echoing values' {
         { Import-SgPsTestEnvironment -EnvironmentFile (Join-Path $TestDrive 'missing.psd1') } |
             Should -Throw '*Test environment file not found*'
@@ -145,6 +166,27 @@ Describe 'Integration test environment' {
             $result.ExecuteError | Should -BeNullOrEmpty
             $result.Tests.Name | Should -Be @('Setup receives configured settings', 'Approval', 'Polling')
             $result.Tests.Status | Should -Be @('Pass', 'Skip', 'Skip')
+        }
+
+        It 'Counts a broken configured fixture as a failing integration run' {
+            $suitePath = Join-Path $TestDrive 'Suite-BrokenFixture.ps1'
+            @'
+@{
+    Name = 'Broken Fixture'; Modules = @('sessionapi'); Requires = @('Sps')
+    Execute = {
+        param($Context)
+        Test-SgPsAssert 'Independent check' { $true }
+        throw 'Configured SPS rule is absent'
+    }
+}
+'@ | Set-Content -LiteralPath $suitePath
+            $environment = Import-SgPsTestEnvironment -EnvironmentFile $script:File
+            $context = New-SgPsTestContext -Environment $environment
+            Invoke-SgPsTestSuite -Context $context -SuiteFile $suitePath
+            $result = $context.SuiteResults[0]
+            $result.Tests.Status | Should -Be @('Pass', 'Fail')
+            $result.Tests[1].Message | Should -Be 'Configured SPS rule is absent'
+            Write-SgPsTestReport -Context $context | Should -Be 1
         }
     }
 }

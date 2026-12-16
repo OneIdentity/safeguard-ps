@@ -2,46 +2,27 @@
     Name        = "AuditLogObjectChanges"
     Description = "Tests object change and discovery drill-down audit log cmdlets"
     Modules     = @("auditlog")
-    SetupModules = @("safeguard-ps")
+    SetupModules = @("users")
     Requires    = @()
-    Tags        = @("readonly")
+    Tags        = @()
 
     Setup = {
         param($Context)
-        # ObjectChanges has abundant data; capture first entry for drill-down tests
-        $changes = Get-SafeguardAuditLogObjectChange -Insecure User `
-            -StartDate (Get-Date).AddDays(-30)
-        if ($changes -is [Array] -and $changes.Count -gt 0)
-        {
-            $Context.SuiteData["HasObjectChangeData"] = $true
-            $Context.SuiteData["FirstChange"] = $changes[0]
-            # Find a distinct ObjectId with changes
-            $Context.SuiteData["TestObjectType"] = "User"
-            $Context.SuiteData["TestObjectId"] = [string]$changes[0].ObjectId
-            $Context.SuiteData["TestLogId"] = [string]$changes[0].Id
+        Import-Module (Join-Path $PSScriptRoot "AuditTestHelpers.psm1")
+        $name = "$($Context.TestPrefix)_AuditObjectChange"
+        Remove-SgPsStaleTestObject -Collection Users -Name $name
+        $user = New-SafeguardUser -Insecure -Provider -1 -NewUserName $name -NoPassword
+        $Context.SuiteData["TestObjectId"] = [string]$user.Id
+        Register-SgPsTestCleanup -Description "Delete audit object-change user" -Action {
+            param($Ctx)
+            Remove-SafeguardUser -Insecure $Ctx.SuiteData["TestObjectId"]
         }
-        else
-        {
-            $Context.SuiteData["HasObjectChangeData"] = $false
+        $change = Wait-SgPsTestAuditEntry -Description "the test user creation" -ReadEntry {
+            $changes = Get-SafeguardAuditLogObjectChange -Insecure User -ObjectId $user.Id `
+                -QueryFilter "EventName eq 'UserCreated'"
+            foreach ($entry in $changes) { if ($entry.Id) { return $entry } }
         }
-
-        # Check if discovery data exists (requires AssetAdmin role from test runner)
-        $Context.SuiteData["HasDiscoveryData"] = $false
-        try
-        {
-            $discAccounts = Invoke-SafeguardMethod -Insecure Core GET "AuditLog/Discovery/Accounts" `
-                -Parameters @{ startDate = (Get-Date).AddDays(-90).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") }
-            if ($discAccounts -is [Array] -and $discAccounts.Count -gt 0)
-            {
-                $Context.SuiteData["HasDiscoveryData"] = $true
-                $Context.SuiteData["DiscoveryLogId"] = [string]$discAccounts[0].Id
-                $Context.SuiteData["DiscoveryType"] = "Accounts"
-            }
-        }
-        catch
-        {
-            # 403 or other error -- discovery data not accessible
-        }
+        $Context.SuiteData["TestLogId"] = [string]$change.Id
     }
 
     Execute = {
@@ -97,27 +78,15 @@
         # =======================================================
 
         Test-SgPsAssert "ObjectChange ByObject returns changes for a specific object" {
-            if (-not $Context.SuiteData["HasObjectChangeData"])
-            {
-                Write-Host "  (skipped -- no object change data)"
-                return $true
-            }
-            $objType = $Context.SuiteData["TestObjectType"]
             $objId = $Context.SuiteData["TestObjectId"]
-            $result = Get-SafeguardAuditLogObjectChange -Insecure $objType `
+            $result = Get-SafeguardAuditLogObjectChange -Insecure User `
                 -ObjectId $objId -StartDate (Get-Date).AddDays(-30)
             $result -is [Array] -and $result.Count -gt 0
         }
 
         Test-SgPsAssert "ObjectChange ByObject all entries have matching ObjectId" {
-            if (-not $Context.SuiteData["HasObjectChangeData"])
-            {
-                Write-Host "  (skipped -- no object change data)"
-                return $true
-            }
-            $objType = $Context.SuiteData["TestObjectType"]
             $objId = $Context.SuiteData["TestObjectId"]
-            $result = Get-SafeguardAuditLogObjectChange -Insecure $objType `
+            $result = Get-SafeguardAuditLogObjectChange -Insecure User `
                 -ObjectId $objId -StartDate (Get-Date).AddDays(-30)
             $allMatch = $true
             foreach ($entry in $result)
@@ -136,29 +105,17 @@
         # =======================================================
 
         Test-SgPsAssert "ObjectChange Detail returns a single entry" {
-            if (-not $Context.SuiteData["HasObjectChangeData"])
-            {
-                Write-Host "  (skipped -- no object change data)"
-                return $true
-            }
-            $objType = $Context.SuiteData["TestObjectType"]
             $objId = $Context.SuiteData["TestObjectId"]
             $logId = $Context.SuiteData["TestLogId"]
-            $detail = Get-SafeguardAuditLogObjectChange -Insecure $objType `
+            $detail = Get-SafeguardAuditLogObjectChange -Insecure User `
                 -ObjectId $objId -LogId $logId
             $null -ne $detail -and $detail.Id -eq $logId
         }
 
         Test-SgPsAssert "ObjectChange Detail has expected properties" {
-            if (-not $Context.SuiteData["HasObjectChangeData"])
-            {
-                Write-Host "  (skipped -- no object change data)"
-                return $true
-            }
-            $objType = $Context.SuiteData["TestObjectType"]
             $objId = $Context.SuiteData["TestObjectId"]
             $logId = $Context.SuiteData["TestLogId"]
-            $detail = Get-SafeguardAuditLogObjectChange -Insecure $objType `
+            $detail = Get-SafeguardAuditLogObjectChange -Insecure User `
                 -ObjectId $objId -LogId $logId
             $null -ne $detail.EventName -and
                 $null -ne $detail.LogTime -and
@@ -166,15 +123,9 @@
         }
 
         Test-SgPsAssert "ObjectChange Detail with Fields limits output" {
-            if (-not $Context.SuiteData["HasObjectChangeData"])
-            {
-                Write-Host "  (skipped -- no object change data)"
-                return $true
-            }
-            $objType = $Context.SuiteData["TestObjectType"]
             $objId = $Context.SuiteData["TestObjectId"]
             $logId = $Context.SuiteData["TestLogId"]
-            $detail = Get-SafeguardAuditLogObjectChange -Insecure $objType `
+            $detail = Get-SafeguardAuditLogObjectChange -Insecure User `
                 -ObjectId $objId -LogId $logId -Fields "Id","EventName"
             $null -ne $detail -and $null -ne $detail.Id
         }
@@ -222,17 +173,13 @@
         # Get-SafeguardAuditLogDiscoveredItem
         # =======================================================
 
-        Test-SgPsAssert "DiscoveredItem with valid DiscoveryType and LogId" {
-            if (-not $Context.SuiteData["HasDiscoveryData"])
-            {
-                Write-Host "  (skipped -- no discovery data or insufficient permissions)"
-                return $true
+        $discoveryTest = "DiscoveredItem with valid DiscoveryType and LogId"
+        if (Test-SgPsRequires -Capability DiscoveryAuditHistory -Context $Context -TestName $discoveryTest) {
+            Test-SgPsAssert $discoveryTest {
+                $result = Get-SafeguardAuditLogDiscoveredItem -Insecure Accounts `
+                    -DiscoveryLogId $Context.Environment.AuditHistory.DiscoveryLogId
+                $null -ne $result -and @($result | ForEach-Object { $_ }).Count -gt 0
             }
-            $discType = $Context.SuiteData["DiscoveryType"]
-            $discId = $Context.SuiteData["DiscoveryLogId"]
-            $result = Get-SafeguardAuditLogDiscoveredItem -Insecure $discType `
-                -DiscoveryLogId $discId
-            $null -eq $result -or $result -is [Array] -or $result -is [PSCustomObject]
         }
 
         Test-SgPsAssert "DiscoveredItem rejects invalid DiscoveryType" {

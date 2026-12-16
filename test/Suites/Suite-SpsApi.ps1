@@ -58,15 +58,16 @@
             $null -ne $methods
         }
 
-        $conn = (Invoke-SafeguardSpsMethod GET "configuration/rdp/connections").items | Select-Object -First 1
-        if (-not $conn) {
-            Test-SgPsSkip "SPS SemanticError message includes validation details" "No RDP connection configured"
-        }
-        elseif ((Get-SafeguardSpsTransaction).Status -ne "closed") {
-            Test-SgPsSkip "SPS SemanticError message includes validation details" "An SPS transaction is already open"
-        }
-        else {
-            Test-SgPsAssert "SPS SemanticError message includes validation details" {
+        $semanticErrorTest = "SPS SemanticError message includes validation details"
+        if (Test-SgPsRequires -Capability SpsRdpConnection -Context $Context -TestName $semanticErrorTest) {
+            Test-SgPsAssert $semanticErrorTest {
+                $key = $Context.Environment.Sps.RdpConnection
+                $conn = (Invoke-SafeguardSpsMethod GET "configuration/rdp/connections").items |
+                    Where-Object key -CEQ $key
+                if (-not $conn) { throw "Sps.RdpConnection does not match an SPS RDP connection key." }
+                if ((Get-SafeguardSpsTransaction).Status -ne "closed") {
+                    throw "An SPS transaction is already open; refusing to alter the configured RDP connection."
+                }
                 $url = "configuration/rdp/connections/$($conn.key)"
                 $original = Invoke-SafeguardSpsMethod GET $url -BodyOutput
                 $body = Invoke-SafeguardSpsMethod GET $url -BodyOutput

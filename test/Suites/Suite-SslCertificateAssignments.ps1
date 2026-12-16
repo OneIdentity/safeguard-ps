@@ -167,8 +167,6 @@
             Clear-SafeguardSslCertificateForAppliance -Insecure -Thumbprint $thumbprint -ApplianceId $id | Out-Null
             @(Invoke-SafeguardMethod -Insecure Core GET "SslCertificates/$thumbprint/Appliances" | ForEach-Object { $_ }).Count -eq 0
         }
-        Test-SgPsSkip "Live multi-appliance preservation and clear-to-singleton" `
-            "Only the connected node is authorized; use local shape checks for synthetic multi-appliance coverage."
     }
 
     Cleanup     = { param($Context) }

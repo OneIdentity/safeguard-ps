@@ -171,20 +171,9 @@
 
         $linkedTestName = "Asset-scoped sessions use the requester's linked directory account"
         $directoryTestName = "Asset-scoped sessions use the policy-specific directory account instead of the linked account"
-        $trustedIds = @(Get-SafeguardSessionCluster -Insecure | Where-Object Trusted).Id
-        $connection = if ($trustedIds) {
-            Invoke-SafeguardMethod -Insecure Core GET "Cluster/SessionModules/ConnectionPolicies" |
-                Where-Object {
-                    $_.SessionModuleConnectionId -in $trustedIds -and $_.Protocol -eq "Rdp" -and -not $_.IsPolicyDisabled -and
-                        $_.PolicyCapabilities -contains "CredentialInjection" -and $_.PolicyCapabilities -contains "SppInitiated"
-                } | Select-Object -First 1
-        }
-        if (-not $connection) {
-            $reason = "No enabled SPP-initiated RDP connection policy with credential injection on a trusted SPS cluster"
-            Test-SgPsSkip $linkedTestName $reason
-            Test-SgPsSkip $directoryTestName $reason
-            return
-        }
+        if (-not (Test-SgPsRequires -Capability LinkedSpsRdp -Context $Context -TestName $linkedTestName, $directoryTestName)) { return }
+        Import-Module (Join-Path $PSScriptRoot "SessionTestHelpers.psm1")
+        $connection = Get-SgPsTestLinkedRdpPolicy -PolicyId $Context.Environment.Sps.LinkedRdpPolicy
 
         $sessionAsset = @{ AssetId = $data["AssetIds"]["Session"]; OtherAssetId = $data["AssetIds"]["OtherSession"] }
         Test-SgPsAssert $linkedTestName {

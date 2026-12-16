@@ -119,8 +119,8 @@ Important runtime facts:
 
 - The runner requires PowerShell 7 (`pwsh`).
 - It automatically creates a temporary admin user, enables ROG, performs pre-cleanup, and emits structured results.
-- A healthy baseline is `370+ passed, 0 failed, ~8 skipped`.
-- SPS-related skips are expected when SPS details are not supplied.
+- The default suite selection should run with bootstrap credentials and no environment file.
+- Only missing declared capabilities should produce skips. A configured but broken fixture is a failure.
 
 Recommended workflow:
 
@@ -209,11 +209,16 @@ Authoring rules:
 
 - Use `$Context.TestPrefix` when naming test objects.
 - Use `$Context.SuiteData` to carry state between phases.
+- Provision appliance-side fixtures from scratch. Use the runner's temporary full-role admin,
+  isolated `Other` or `Other Directory` assets, and local users as appropriate. Do not select or
+  mutate the first existing object. For audit drill-downs, create the operation and read its record by ID.
 - Use `$Context.Environment` for external fixture settings. Only add a `Requires`
   entry if the entire suite depends on it; otherwise use `Test-SgPsRequires` with
-  `-TestName` to record skips for the dependent tests.
+  `-TestName` to record skips for the dependent tests. Do not call `Test-SgPsSkip`
+  directly or report a pass when a test body did not run.
 - Register cleanup immediately after creating each object.
-- Pre-clean stale objects in `Setup` with `Remove-SgPsStaleTestObject`.
+- Pre-clean stale objects by exact test-prefixed name with `Remove-SgPsStaleTestObject`,
+  deleting dependents before their parents. Cleanup actions run in reverse registration order.
 - Share fixtures across suites through a helper module in `test/Suites/` (for example
   `PolicyTestHelpers.psm1`) imported by path; see "Shared Suite Helpers" in `test/README.md`.
 - Keep each suite focused on one module or feature area; split a suite when most of it tests a
@@ -329,4 +334,4 @@ Use this checklist before finishing integration test work:
 - Register cleanup immediately after each create.
 - Fix source code before touching tests.
 - Re-run affected suites after changes.
-- Expect SPS-related skips when SPS is not configured.
+- Confirm every skip names a missing environment capability setting.

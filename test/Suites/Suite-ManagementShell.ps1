@@ -34,25 +34,11 @@
         }
 
         # --- Get-SafeguardBanner ---
-        Test-SgPsAssert "Get-SafeguardBanner returns output" {
-            # Get-SafeguardBanner clears the screen and writes to the host. In a non-interactive
-            # host (no console) it cannot set the cursor position; treat that as a skip.
-            try
-            {
+        $bannerTest = "Get-SafeguardBanner returns output"
+        if (Test-SgPsRequires -Capability InteractiveConsole -Context $Context -TestName $bannerTest) {
+            Test-SgPsAssert $bannerTest {
                 $null = Get-SafeguardBanner
                 $true
-            }
-            catch
-            {
-                if ($_ -match "CursorPosition" -or $_ -match "handle is invalid")
-                {
-                    Write-Host "  (skipped -- no interactive console host available)"
-                    $true
-                }
-                else
-                {
-                    throw
-                }
             }
         }
     }

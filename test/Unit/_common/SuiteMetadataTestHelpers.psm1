@@ -53,7 +53,7 @@ function Get-SgPsSuiteMetadataInventory {
             @($Ast.FindAll({
                 param($node)
                 $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
-                $node.Value -match '^(?:[^\\]+\\)?[A-Za-z]+-Safeguard\w+$'
+                $node.Value -match '^(?:[^\\]+\\)?(?:[A-Za-z]+-Safeguard\w+|Test-SgPsSkip)$'
             }, $true) | ForEach-Object { ($_.Value -split '\\')[-1] })
         }
         $commands = @(& $findCommands $ast)

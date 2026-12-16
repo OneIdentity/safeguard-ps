@@ -12,6 +12,9 @@
         if (-not (Test-SgPsRequires -Capability ActiveDirectory -Context $Context) -and
             -not (Test-SgPsRequires -Capability Ldap -Context $Context)) { return }
 
+        foreach ($suffix in "AdSingle", "AdMultiple", "AdDns", "Ldap") {
+            Remove-SgPsStaleTestObject -Collection Assets -Name "$($Context.TestPrefix)_$suffix"
+        }
         $partitionName = "$($Context.TestPrefix)_DirectoryCreation"
         Remove-SgPsStaleTestObject -Collection "AssetPartitions" -Name $partitionName
         $partition = New-SafeguardAssetPartition -Insecure -Name $partitionName
@@ -45,6 +48,7 @@
             $cases = @(
                 @{
                     Name = $adTests[0]
+                    Capability = "ActiveDirectoryController"
                     Arguments = @{
                         DomainController = @($controllers[0])
                         DisplayName = "$($Context.TestPrefix)_AdSingle"
@@ -56,6 +60,7 @@
                 }
                 @{
                     Name = $adTests[1]
+                    Capability = "ActiveDirectoryControllerPair"
                     Arguments = @{
                         DomainController = $controllers
                         DisplayName = "$($Context.TestPrefix)_AdMultiple"
@@ -75,12 +80,7 @@
                 }
             )
             foreach ($case in $cases) {
-                if ($case.Name -eq $adTests[0] -and $controllers.Count -lt 1) {
-                    Test-SgPsSkip $case.Name "Configure at least one ActiveDirectory.Controllers"
-                    continue
-                }
-                if ($case.Name -eq $adTests[1] -and $controllers.Count -lt 2) {
-                    Test-SgPsSkip $case.Name "Configure at least two ActiveDirectory.Controllers"
+                if ($case.Capability -and -not (Test-SgPsRequires -Capability $case.Capability -Context $Context -TestName $case.Name)) {
                     continue
                 }
                 Test-SgPsAssert $case.Name {
@@ -127,21 +127,28 @@
             }
         }
 
-        # Schema mapping tests use a directory identity provider that already exists on the appliance.
         $schemaTests = @(
             "Get-SafeguardDirectoryIdentityProviderSchemaMapping Group returns the mapping object"
             "Get-SafeguardDirectoryIdentityProviderSchemaMapping Group keeps list console output"
             "Set-SafeguardDirectoryIdentityProviderSchemaMapping Group returns the saved mapping object"
         )
-        $directory = @(Get-SafeguardDirectoryIdentityProvider -Insecure) |
-            Where-Object { $null -ne $_.DirectoryProperties.SchemaProperties.GroupProperties } | Select-Object -First 1
-        if (-not $directory) {
-            foreach ($name in $schemaTests) {
-                Test-SgPsSkip $name "Requires an existing directory identity provider on the appliance"
+        if (Test-SgPsRequires -Capability ActiveDirectory -Context $Context -TestName $schemaTests) {
+            $ad = $Context.Environment.ActiveDirectory
+            $name = "$($Context.TestPrefix)_DirectorySchema"
+            Remove-SgPsStaleTestObject -Collection IdentityProviders -Name $name
+            $directory = New-SafeguardDirectoryIdentityProvider -Insecure -DisplayName $name `
+                -ServiceAccountDomainName $ad.Domain -ServiceAccountName $ad.Username `
+                -ServiceAccountPassword (ConvertTo-SecureString $ad.Password -AsPlainText -Force)
+            $id = $directory.Id
+            Register-SgPsTestCleanup -Description "Delete directory schema identity provider" -Action ({
+                param($Ctx)
+                Remove-SafeguardDirectoryIdentityProvider -Insecure $id
+            }.GetNewClosure())
+
+            $expectedGroup = (Get-SafeguardDirectoryIdentityProvider -Insecure $id).DirectoryProperties.SchemaProperties.GroupProperties
+            if (-not $expectedGroup) {
+                throw "The disposable Active Directory identity provider did not return a group schema mapping."
             }
-        }
-        else {
-            $expectedGroup = $directory.DirectoryProperties.SchemaProperties.GroupProperties
 
             Test-SgPsAssert $schemaTests[0] {
                 $mapping = Get-SafeguardDirectoryIdentityProviderSchemaMapping -Insecure $directory.Id Group
@@ -156,7 +163,7 @@
                 $text -match '(?m)^GroupClassType\s+:' -and $text -match '(?m)^MemberAttribute\s+:'
             }
 
-            # Saving the current mapping unchanged verifies the return value without altering the directory.
+            # Saving the current mapping verifies the return value without changing the schema.
             Test-SgPsAssert $schemaTests[2] {
                 $current = Get-SafeguardDirectoryIdentityProviderSchemaMapping -Insecure $directory.Id Group
                 $saved = Set-SafeguardDirectoryIdentityProviderSchemaMapping -Insecure $directory.Id Group $current

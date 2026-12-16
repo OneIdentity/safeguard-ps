@@ -2,45 +2,76 @@
     Name        = "AuditLogAccessRequests"
     Description = "Tests access request activity and session audit log drill-down cmdlets"
     Modules     = @("auditlog")
+    SetupModules = @("assets", "entitlements", "policies", "requests", "safeguard-ps", "users")
     Requires    = @()
-    Tags        = @("readonly")
+    Tags        = @()
 
     Setup = {
         param($Context)
-        # No special setup needed -- audit logs are read-only
-        # Capture whether access request data exists for conditional drill-down tests
-        $activities = Get-SafeguardAuditLogAccessRequestActivity -Insecure `
-            -StartDate (Get-Date).AddDays(-90)
-        if ($null -ne $activities -and $activities -is [Array] -and $activities.Count -gt 0)
-        {
-            $Context.SuiteData["HasActivityData"] = $true
-            $Context.SuiteData["FirstActivity"] = $activities[0]
-        }
-        elseif ($null -ne $activities -and $activities -isnot [Array])
-        {
-            $Context.SuiteData["HasActivityData"] = $true
-            $Context.SuiteData["FirstActivity"] = $activities
-        }
-        else
-        {
-            $Context.SuiteData["HasActivityData"] = $false
-        }
+        Import-Module (Join-Path $PSScriptRoot "AuditTestHelpers.psm1")
+        $name = "$($Context.TestPrefix)_AuditRequest"
+        Remove-SgPsStaleTestObject -Collection AccessPolicies -Name $name
+        Remove-SgPsStaleTestObject -Collection Roles -Name $name
+        Remove-SgPsStaleTestObject -Collection Assets -Name $name
+        Remove-SgPsStaleTestObject -Collection Users -Name $name
 
-        $sessions = Get-SafeguardAuditLogAccessRequestSession -Insecure `
-            -StartDate (Get-Date).AddDays(-90)
-        if ($null -ne $sessions -and $sessions -is [Array] -and $sessions.Count -gt 0)
-        {
-            $Context.SuiteData["HasSessionData"] = $true
-            $Context.SuiteData["FirstSession"] = $sessions[0]
-        }
-        elseif ($null -ne $sessions -and $sessions -isnot [Array])
-        {
-            $Context.SuiteData["HasSessionData"] = $true
-            $Context.SuiteData["FirstSession"] = $sessions
-        }
-        else
-        {
-            $Context.SuiteData["HasSessionData"] = $false
+        $password = "AuditRequest123!xyzABC"
+        $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+        $user = New-SafeguardUser -Insecure -Provider -1 -NewUserName $name -Password $securePassword
+        $userId = $user.Id
+        Register-SgPsTestCleanup -Description "Delete audit requester" -Action ({
+            param($Ctx)
+            Remove-SafeguardUser -Insecure $userId
+        }.GetNewClosure())
+
+        $asset = New-SafeguardAsset -Insecure -DisplayName $name -Platform 521 `
+            -NetworkAddress "$($name.Replace('_', '-').ToLowerInvariant()).example.invalid" `
+            -ServiceAccountCredentialType None -NoSshHostKeyDiscovery
+        $assetId = $asset.Id
+        Register-SgPsTestCleanup -Description "Delete audit request asset" -Action ({
+            param($Ctx)
+            Remove-SafeguardAsset -Insecure $assetId
+        }.GetNewClosure())
+        $account = New-SafeguardAssetAccount -Insecure -ParentAsset $assetId -NewAccountName $name
+        $accountId = $account.Id
+        Register-SgPsTestCleanup -Description "Delete audit request account" -Action ({
+            param($Ctx)
+            Remove-SafeguardAssetAccount -Insecure -AccountToDelete $accountId
+        }.GetNewClosure())
+        Set-SafeguardAssetAccountPassword -Insecure -AccountToSet $accountId -NewPassword $securePassword | Out-Null
+
+        $entitlement = New-SafeguardEntitlement -Insecure $name -MemberUsers $userId
+        $entitlementId = $entitlement.Id
+        Register-SgPsTestCleanup -Description "Delete audit request entitlement" -Action ({
+            param($Ctx)
+            Remove-SafeguardEntitlement -Insecure $entitlementId
+        }.GetNewClosure())
+        $policy = Add-SafeguardAccessPolicy -Insecure $entitlementId $name Password -ScopeAccounts $accountId `
+            -ChangePasswordAfterCheckin $false
+        $policyId = $policy.Id
+        Register-SgPsTestCleanup -Description "Delete audit request policy" -Action ({
+            param($Ctx)
+            Remove-SafeguardAccessPolicy -Insecure $policyId
+        }.GetNewClosure())
+
+        $token = Connect-SgPsTestUser -Username $name -Password $password
+        $connection = @{ Appliance = $Context.Appliance; AccessToken = $token; Insecure = $true }
+        Register-SgPsTestCleanup -Description "Disconnect audit requester" -Action ({
+            param($Ctx)
+            Disconnect-Safeguard @connection
+        }.GetNewClosure())
+
+        $request = New-SafeguardAccessRequest @connection -AssetToUse $assetId -AccountToUse $accountId `
+            -AccessRequestType Password -NoClipboard -AllFields
+        $requestId = [string]$request.Id
+        Register-SgPsTestCleanup -Description "Close audit test request" -Action ({
+            param($Ctx)
+            Close-SafeguardAccessRequest @connection -RequestId $requestId | Out-Null
+        }.GetNewClosure())
+        $Context.SuiteData["RequestId"] = $requestId
+        $Context.SuiteData["FirstActivity"] = Wait-SgPsTestAuditEntry -Description "the test access request" -ReadEntry {
+            $activities = Get-SafeguardAuditLogAccessRequestActivity -Insecure -RequestId $requestId
+            foreach ($entry in $activities) { if ($entry.Id -or $entry.LogId) { return $entry } }
         }
     }
 
@@ -88,38 +119,20 @@
             $null -eq $json -or $json -is [string]
         }
 
-        # --- Activity drill-down (conditional on data availability) ---
+        # --- Activity drill-down ---
 
         Test-SgPsAssert "Activity drill-down by RequestId" {
-            if (-not $Context.SuiteData["HasActivityData"])
-            {
-                Write-Host "  (skipped -- no access request activity data)"
-                return $true
-            }
-            $entry = $Context.SuiteData["FirstActivity"]
-            $requestId = [string]$entry.RequestId
             $result = Get-SafeguardAuditLogAccessRequestActivity -Insecure `
-                -RequestId $requestId
+                -RequestId $Context.SuiteData["RequestId"]
             $null -ne $result
         }
 
         Test-SgPsAssert "Activity detail by RequestId and LogId" {
-            if (-not $Context.SuiteData["HasActivityData"])
-            {
-                Write-Host "  (skipped -- no access request activity data)"
-                return $true
-            }
             $entry = $Context.SuiteData["FirstActivity"]
-            $requestId = [string]$entry.RequestId
             # The API may use Id or LogId as the detail key
             $logId = if ($null -ne $entry.Id) { [string]$entry.Id } else { [string]$entry.LogId }
-            if ([string]::IsNullOrEmpty($logId))
-            {
-                Write-Host "  (skipped -- no usable Id or LogId on entry)"
-                return $true
-            }
             $detail = Get-SafeguardAuditLogAccessRequestActivity -Insecure `
-                -RequestId $requestId -LogId $logId
+                -RequestId $Context.SuiteData["RequestId"] -LogId $logId
             $null -ne $detail
         }
 
@@ -190,40 +203,18 @@
             $null -eq $json -or $json -is [string]
         }
 
-        # --- Session drill-down (conditional on data availability) ---
-
-        Test-SgPsAssert "Session drill-down by RequestId" {
-            if (-not $Context.SuiteData["HasSessionData"])
-            {
-                Write-Host "  (skipped -- no access request session data)"
-                return $true
+        $sessionTests = @("Session drill-down by RequestId", "Session drill-down by RequestId and SessionId")
+        if (Test-SgPsRequires -Capability SessionAuditHistory -Context $Context -TestName $sessionTests) {
+            $history = $Context.Environment.AuditHistory
+            Test-SgPsAssert $sessionTests[0] {
+                $result = Get-SafeguardAuditLogAccessRequestSession -Insecure -RequestId $history.SessionRequestId
+                @($result | ForEach-Object { $_ } | Where-Object { $_.SessionId -gt 0 }).Count -gt 0
             }
-            $entry = $Context.SuiteData["FirstSession"]
-            $requestId = [string]$entry.RequestId
-            $result = Get-SafeguardAuditLogAccessRequestSession -Insecure `
-                -RequestId $requestId
-            $null -ne $result
-        }
-
-        Test-SgPsAssert "Session drill-down by RequestId and SessionId" {
-            if (-not $Context.SuiteData["HasSessionData"])
-            {
-                Write-Host "  (skipped -- no access request session data)"
-                return $true
-            }
-            $entry = $Context.SuiteData["FirstSession"]
-            $requestId = [string]$entry.RequestId
-            $sessionId = [int]$entry.SessionId
-            if ($sessionId -gt 0)
-            {
+            Test-SgPsAssert $sessionTests[1] {
+                $sessionId = [int]$history.SessionId
                 $result = Get-SafeguardAuditLogAccessRequestSession -Insecure `
-                    -RequestId $requestId -SessionId $sessionId
-                $null -ne $result
-            }
-            else
-            {
-                Write-Host "  (skipped -- SessionId not available in data)"
-                $true
+                    -RequestId $history.SessionRequestId -SessionId $sessionId
+                @($result | ForEach-Object { $_ } | Where-Object SessionId -eq $sessionId).Count -gt 0
             }
         }
 

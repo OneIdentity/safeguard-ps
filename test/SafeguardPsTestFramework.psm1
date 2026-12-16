@@ -764,6 +764,12 @@ function Invoke-SgPsTestSuite {
         }
         catch {
             $suiteResult.ExecuteError = $_.Exception.Message
+            $suiteResult.Tests.Add([PSCustomObject]@{
+                Name     = "Suite Execute"
+                Status   = "Fail"
+                Message  = $suiteResult.ExecuteError
+                Duration = [TimeSpan]::Zero
+            })
             Write-Host "  EXECUTE ERROR: $($_.Exception.Message)" -ForegroundColor Red
         }
     }

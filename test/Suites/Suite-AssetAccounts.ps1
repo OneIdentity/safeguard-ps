@@ -797,15 +797,13 @@
             }
             # Directory-backed platforms only accept ordinary accounts that exist remotely, so the name is supplied
             $ordName = $apiKeyTarget.OrdinaryAccount
-            if (-not $ordName) {
-                Test-SgPsSkip "Ordinary account on a supporting platform" "Set ApiKeyTarget.OrdinaryAccount to enable"
-            }
-            elseif (@(Invoke-SafeguardMethod -Insecure Core GET AssetAccounts -Parameters @{
-                    filter = "Asset.Id eq $($apiKeyAsset.Id) and Name eq '$ordName'"; fields = "Id" } | Where-Object { $null -ne $_.Id }).Count -gt 0) {
-                Test-SgPsSkip "Ordinary account on a supporting platform" "Account '$ordName' already exists on the asset"
-            }
-            else {
-                Test-SgPsAssert "Ordinary account on a supporting platform is not an application account" {
+            $ordinaryTest = "Ordinary account on a supporting platform is not an application account"
+            if (Test-SgPsRequires -Capability ApiKeyOrdinaryAccount -Context $Context -TestName $ordinaryTest) {
+                Test-SgPsAssert $ordinaryTest {
+                    if (@(Get-SafeguardAssetAccount -Insecure $apiKeyAsset.Id -Fields Name |
+                            Where-Object Name -eq $ordName).Count) {
+                        throw "ApiKeyTarget.OrdinaryAccount is already registered on the configured asset; refusing to alter it."
+                    }
                     $splat = @{ ParentAsset = $apiKeyAsset.Id; NewAccountName = $ordName }
                     if ($apiKeyTarget.OrdinaryDomain) { $splat.DomainName = $apiKeyTarget.OrdinaryDomain }
                     $created = & $newTracked $splat
