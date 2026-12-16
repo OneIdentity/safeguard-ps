@@ -4,8 +4,12 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\UnitTestHelpers.psm1')
     Get-SgPsUnitImportPath users | ForEach-Object { Import-Module $_ }
+    $script:SavedSession = Save-SgPsUnitSession
 }
 
+AfterAll {
+    Restore-SgPsUnitSession $script:SavedSession
+}
 Describe 'Resolve-SafeguardUser - single result handling' {
     It 'Returns correct ID when API returns a single user' {
         $singleUser = [PSCustomObject]@{ Id = 101; Name = "jdoe"; DisplayName = "John Doe" }
@@ -19,32 +23,38 @@ Describe 'Resolve-SafeguardUser - single result handling' {
     }
 }
 
-# Qualified provider\user names, precedence, and escaping are covered in _common/qualified-names.Tests.ps1.
-Describe 'User resolvers' {
+# Qualified provider\user parsing, precedence, and escaping are also covered in _common/qualified-names.Tests.ps1.
+Describe '<Resolver> contract' -ForEach @(
+    @{ Module = 'users'; Resolver = 'Resolve-SafeguardUserId'; Path = 'Users'; Fields = @('Name', 'DisplayName')
+       Noun = 'user'; Nouns = 'users' }
+    @{ Module = 'users'; Resolver = 'Resolve-SafeguardUserId provider\user'; Path = 'Users'; Fields = @('Name', 'DisplayName')
+       Noun = 'user'; Nouns = 'users'; Qualify = "P'rovider\{0}"; Prefilter = "IdentityProvider.Name ieq 'P\'rovider'"
+       Extra = @{ 'IdentityProvider.Name' = "p'rovider" }; Scope = " in identity provider 'P'rovider'"
+       Invoke = { param($Value) Resolve-SafeguardUserId $Value } }
+    @{ Module = 'users'; Resolver = 'Resolve-SafeguardUserObject'; Path = 'Users'; Fields = @('Name', 'DisplayName')
+       Noun = 'user'; Nouns = 'users'; NoIdPassThrough = $true
+       Invoke = { param($Value) (Resolve-SafeguardUserObject $Value).Id } }
+) {
+    . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
+}
+
+Describe 'Resolve-SafeguardUserObject' {
     BeforeEach {
         Mock Invoke-SafeguardMethod -ModuleName users {
             Invoke-SgPsUnitRequestMock $script:RequestMock $Service $Method $RelativeUrl -Parameters $Parameters -Body $Body
         }
-        $script:RequestMock = New-SgPsUnitRequestMock @{}
     }
 
-    It 'Resolve-SafeguardUserId passes through <Case> without a request' -TestCases @(
-        @{ Case = 'an integer'; Value = 7 }
-        @{ Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
-    ) {
-        Resolve-SafeguardUserId $Value | Should -Be 7
-        $script:RequestMock.Requests.Count | Should -Be 0
-    }
-
-    It 'Resolve-SafeguardUserObject reads <Case> by ID' -TestCases @(
-        @{ Case = 'an integer'; Value = 7 }
-        @{ Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
+    It 'reads ID <Label>' -TestCases @(
+        @{ Label = '7'; Value = 7 }
+        @{ Label = "'7'"; Value = '7' }
+        @{ Label = 'object Id 7'; Value = [pscustomobject]@{ Id = 7 } }
     ) {
         $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Users/7' = { [pscustomobject]@{ Id = 7; Name = 'jdoe' } } }
         (Resolve-SafeguardUserObject $Value).Name | Should -BeExactly 'jdoe'
     }
 
-    It 'Resolve-SafeguardUserObject returns the matched user object' {
+    It 'returns the matched user object' {
         $script:RequestMock = New-SgPsUnitRequestMock @{
             'Core GET Users' = { [pscustomobject]@{ Id = 7; Name = 'jdoe'; DisplayName = 'John Doe' } }
         }
@@ -52,14 +62,14 @@ Describe 'User resolvers' {
         $script:RequestMock.Requests.Count | Should -Be 1
     }
 
-    It 'throws after both login and display names miss' {
-        $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Users' = { } }
-        { Resolve-SafeguardUserId 'ghost' } | Should -Throw "Unable to find user matching 'ghost'"
-        $script:RequestMock.Requests.Parameters.filter | Should -Be @("Name ieq 'ghost'", "DisplayName ieq 'ghost'")
-    }
-
-    It 'ignores server results that are not exact name matches' {
-        $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Users' = { [pscustomobject]@{ Id = 7; Name = 'jdoe2'; DisplayName = 'jdoe2' } } }
-        { Resolve-SafeguardUserId 'jdoe' } | Should -Throw "Unable to find user matching 'jdoe'"
+    It 'rejects a result from another provider after a q search' {
+        $script:RequestMock = New-SgPsUnitRequestMock @{
+            'Core GET Users' = {
+                param($Request)
+                if (-not $Request.Parameters.q) { throw (New-SgPsUnitFilterRejection) }
+                [pscustomobject]@{ Id = 7; Name = 'jdoe'; IdentityProvider = [pscustomobject]@{ Name = 'Other' } }
+            }
+        }
+        { Resolve-SafeguardUserObject 'Local\jdoe' } | Should -Throw "Unable to find user matching 'jdoe' in identity provider 'Local'"
     }
 }

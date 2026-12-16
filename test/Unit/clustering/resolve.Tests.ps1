@@ -42,4 +42,44 @@ Describe 'Cluster member resolvers' {
         }
         { Resolve-MemberAppliance 'node9' } | Should -Throw "Unable to find cluster member matching 'node9'"
     }
+
+    It 'escapes the search text in the filter' {
+        $script:RequestMock = New-SgPsUnitRequestMock @{
+            "Core GET Cluster/Members/O'Brien*" = { throw 'Not found' }
+            'Core GET Cluster/Members' = { [pscustomobject]@{ Id = 'abc123'; Name = "o'brien*" } }
+        }
+        Resolve-MemberApplianceId "O'Brien*" | Should -BeExactly 'abc123'
+        $script:RequestMock.Requests[1].Parameters.filter |
+            Should -BeExactly "(Id ieq 'O\'Brien\*') or (Name ieq 'O\'Brien\*') or (Ipv4Address eq 'O\'Brien\*') or (Ipv6Address ieq 'O\'Brien\*')"
+    }
+
+    It 'matches the <Field> exactly' -TestCases @(
+        @{ Field = 'Id'; Member = [pscustomobject]@{ Id = 'NODE1'; Name = 'x' } }
+        @{ Field = 'Name'; Member = [pscustomobject]@{ Id = 'abc123'; Name = 'Node1' } }
+        @{ Field = 'Ipv4Address'; Member = [pscustomobject]@{ Id = 'abc123'; Ipv4Address = 'node1' } }
+        @{ Field = 'Ipv6Address'; Member = [pscustomobject]@{ Id = 'abc123'; Ipv6Address = 'NODE1' } }
+    ) {
+        $script:Member = $Member
+        $script:RequestMock = New-SgPsUnitRequestMock @{
+            'Core GET Cluster/Members/node1' = { throw 'Not found' }
+            'Core GET Cluster/Members' = { [pscustomobject]@{ Id = 'zzz'; Name = 'node10' }; $script:Member }
+        }
+        Resolve-MemberApplianceId 'node1' | Should -BeExactly $Member.Id
+    }
+
+    It 'ignores members that do not match exactly' {
+        $script:RequestMock = New-SgPsUnitRequestMock @{
+            'Core GET Cluster/Members/node1' = { throw 'Not found' }
+            'Core GET Cluster/Members' = { [pscustomobject]@{ Id = 'abc123'; Name = 'node10' } }
+        }
+        { Resolve-MemberAppliance 'node1' } | Should -Throw "Unable to find cluster member matching 'node1'"
+    }
+
+    It 'reports ambiguous members' {
+        $script:RequestMock = New-SgPsUnitRequestMock @{
+            'Core GET Cluster/Members/node1' = { throw 'Not found' }
+            'Core GET Cluster/Members' = { [pscustomobject]@{ Id = 'a'; Name = 'node1' }; [pscustomobject]@{ Id = 'b'; Ipv4Address = 'node1' } }
+        }
+        { Resolve-MemberAppliance 'node1' } | Should -Throw "Found 2 cluster members matching 'node1'; specify the cluster member by Id"
+    }
 }

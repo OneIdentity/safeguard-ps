@@ -10,20 +10,31 @@ BeforeAll {
 AfterAll {
     Restore-SgPsUnitSession $script:SavedSession
 }
+Describe '<Resolver> contract' -ForEach @(
+    @{ Module = 'tags'; Resolver = 'Resolve-SafeguardTagId'; Path = 'AssetPartitions/Tags'; Fields = @('Name')
+       Noun = 'tag'; Nouns = 'tags'; Extra = @{ AssetPartitionId = 3 }; NoIdPassThrough = $true
+       Hint = 'specify the tag by Id or specify an asset partition'
+       Invoke = { param($Value) $partition = 0; Resolve-SafeguardTagId -AssetPartitionId ([ref]$partition) $Value } }
+    @{ Module = 'tags'; Resolver = 'Resolve-SafeguardTagId -AssetPartitionId 3'; Path = 'AssetPartitions/3/Tags'; Fields = @('Name')
+       Noun = 'tag'; Nouns = 'tags'; Extra = @{ AssetPartitionId = 3 }; NoIdPassThrough = $true; Scope = ' in asset partition (Id=3)'
+       Invoke = { param($Value) $partition = 3; Resolve-SafeguardTagId -AssetPartitionId ([ref]$partition) $Value } }
+) {
+    . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
+}
 
-Describe 'Resolve-SafeguardTagId' {
+Describe 'Resolve-SafeguardTagId partition' {
     BeforeEach {
         Set-SgPsUnitSession
         Mock Invoke-SafeguardMethod -ModuleName tags {
             Invoke-SgPsUnitRequestMock $script:RequestMock $Service $Method $RelativeUrl -Parameters $Parameters -Body $Body
         }
-        $script:RequestMock = New-SgPsUnitRequestMock @{}
         $script:PartitionId = 0
     }
 
-    It 'reads <Case> and returns the tag partition' -TestCases @(
-        @{ Case = 'an integer ID'; Value = 7 }
-        @{ Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
+    It 'reads ID <Label> and returns the tag partition' -TestCases @(
+        @{ Label = '7'; Value = 7 }
+        @{ Label = "'7'"; Value = '7' }
+        @{ Label = 'object Id 7'; Value = [pscustomobject]@{ Id = 7 } }
     ) {
         $script:RequestMock = New-SgPsUnitRequestMock @{
             'Core GET AssetPartitions/Tags/7' = { [pscustomobject]@{ Id = 7; AssetPartitionId = 3 } }
@@ -33,30 +44,11 @@ Describe 'Resolve-SafeguardTagId' {
         $script:RequestMock.Requests[0].Parameters.fields | Should -BeExactly 'Id,AssetPartitionId'
     }
 
-    It 'resolves a single unwrapped tag by escaped name <Case>' -TestCases @(
-        @{ Case = 'across partitions'; Partition = 0; Path = 'AssetPartitions/Tags' }
-        @{ Case = 'within a partition'; Partition = 3; Path = 'AssetPartitions/3/Tags' }
-    ) {
-        $script:PartitionId = $Partition
-        $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $Path" = { [pscustomobject]@{ Id = 42; AssetPartitionId = 3 } } }
-        Resolve-SafeguardTagId -AssetPartitionId ([ref]$script:PartitionId) "O'Brien" | Should -Be 42
-        $script:PartitionId | Should -Be 3
-        $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Name ieq 'O\'Brien'"
-    }
-
-    It 'reports a missing tag' {
-        $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetPartitions/Tags' = { } }
-        { Resolve-SafeguardTagId -AssetPartitionId ([ref]$script:PartitionId) 'Prod' } | Should -Throw "Unable to find tag 'Prod'."
-    }
-
-    It 'asks for a partition when the name is ambiguous across partitions' {
+    It 'returns the partition of a tag found by name' {
         $script:RequestMock = New-SgPsUnitRequestMock @{
-            'Core GET AssetPartitions/Tags' = {
-                [pscustomobject]@{ Id = 1; AssetPartitionId = 3 }
-                [pscustomobject]@{ Id = 2; AssetPartitionId = 4 }
-            }
+            'Core GET AssetPartitions/Tags' = { [pscustomobject]@{ Id = 42; Name = 'Prod'; AssetPartitionId = 4 } }
         }
-        { Resolve-SafeguardTagId -AssetPartitionId ([ref]$script:PartitionId) 'Prod' } |
-            Should -Throw "Found 2 tags matching 'Prod'. Specify an Asset Partition to get a unique tag."
+        Resolve-SafeguardTagId -AssetPartitionId ([ref]$script:PartitionId) 'Prod' | Should -Be 42
+        $script:PartitionId | Should -Be 4
     }
 }

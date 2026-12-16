@@ -4,9 +4,42 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\UnitTestHelpers.psm1')
     Get-SgPsUnitImportPath sg-utilities, users, groups, policies | ForEach-Object { Import-Module $_ }
+    $script:SavedSession = Save-SgPsUnitSession
 }
 
-# Qualified asset\account and entitlement\policy names are covered in _common/qualified-names.Tests.ps1.
+AfterAll {
+    Restore-SgPsUnitSession $script:SavedSession
+}
+BeforeDiscovery {
+    $policy = @{ Module = 'policies'; Path = 'AccessPolicies'; Fields = @('Name'); Noun = 'access policy'; Nouns = 'access policies'
+                 Extra = @{ RoleId = 3; RoleName = 'Ops' } }
+    $ambiguous = "Access policy name '<name>' is ambiguous: Id 1 in entitlement 'Ops' (Id 3); Id 2 in entitlement 'Ops' (Id 3). "
+    $script:Specs = @(
+        @{ Module = 'policies'; Resolver = 'Resolve-SafeguardPolicyAssetId'; Path = 'PolicyAssets'; Fields = @('Name', 'NetworkAddress')
+           Noun = 'policy asset'; Nouns = 'policy assets' }
+        @{ Module = 'policies'; Resolver = 'Resolve-SafeguardPolicyAccountId'; Path = 'PolicyAccounts'; Fields = @('Name')
+           Noun = 'policy account'; Nouns = 'policy accounts' }
+        @{ Module = 'policies'; Resolver = 'Resolve-SafeguardPolicyAccountId -AssetId 4'; Path = 'PolicyAccounts'; Fields = @('Name')
+           Noun = 'policy account'; Nouns = 'policy accounts'; Prefilter = 'Asset.Id eq 4'; Extra = @{ 'Asset.Id' = 4 }
+           Scope = ' on policy asset (Id=4)'; Arguments = @{ AssetId = 4 } }
+        $policy + @{ Resolver = 'Resolve-SafeguardAccessPolicyId'; AmbiguousMessage = $ambiguous + 'Specify the entitlement or the policy Id' }
+        $policy + @{ Resolver = 'Resolve-SafeguardAccessPolicyId -RequireExactName'; Arguments = @{ RequireExactName = $true }
+                     AmbiguousMessage = $ambiguous + 'Specify the entitlement or the policy Id' }
+        $policy + @{ Resolver = 'Resolve-SafeguardAccessPolicyId -EntitlementId 3'; Arguments = @{ EntitlementId = 3 }
+                     Prefilter = 'RoleId eq 3'; Scope = ' in entitlement Id 3'
+                     AmbiguousMessage = $ambiguous + 'Specify the entitlement or the policy Id' }
+        $policy + @{ Resolver = 'Resolve-SafeguardAccessPolicyCopySourceId'
+                     AmbiguousMessage = $ambiguous + "Specify it as 'entitlement\policy' or by Id" }
+        @{ Module = 'policies'; Resolver = 'Resolve-SafeguardExactEntitlementId'; Path = 'Roles'; Fields = @('Name')
+           Noun = 'entitlement'; Nouns = 'entitlements' }
+    )
+}
+
+# Qualified asset\account and entitlement\policy names are also covered in _common/qualified-names.Tests.ps1.
+Describe '<Resolver> contract' -ForEach $script:Specs {
+    . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
+}
+
 Describe 'Policy resolvers' {
     BeforeEach {
         Mock Invoke-SafeguardMethod -ModuleName policies {
@@ -15,53 +48,7 @@ Describe 'Policy resolvers' {
         $script:RequestMock = New-SgPsUnitRequestMock @{}
     }
 
-    It '<Resolver> passes through <Case> without a request' -TestCases @(
-        @{ Resolver = 'Resolve-SafeguardPolicyAssetId'; Case = 'an integer'; Value = 7 }
-        @{ Resolver = 'Resolve-SafeguardPolicyAssetId'; Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
-        @{ Resolver = 'Resolve-SafeguardPolicyAccountId'; Case = 'an integer'; Value = 7 }
-        @{ Resolver = 'Resolve-SafeguardPolicyAccountId'; Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
-        @{ Resolver = 'Resolve-SafeguardAccessPolicyId'; Case = 'an integer'; Value = 7 }
-        @{ Resolver = 'Resolve-SafeguardAccessPolicyId'; Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
-        @{ Resolver = 'Resolve-SafeguardAccessPolicyCopySourceId'; Case = 'an integer'; Value = 7 }
-        @{ Resolver = 'Resolve-SafeguardAccessPolicyCopySourceId'; Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
-    ) {
-        & $Resolver $Value | Should -Be 7
-        $script:RequestMock.Requests.Count | Should -Be 0
-    }
-
-    Context 'Resolve-SafeguardPolicyAssetId' {
-        It 'falls back from Name to NetworkAddress with escaped exact matches' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET PolicyAssets' = {
-                    param($Request)
-                    if ($Request.Parameters.filter -like 'Name*') { [pscustomobject]@{ Id = 1; Name = "O'Brien srv"; NetworkAddress = 'x' } }
-                    else { [pscustomobject]@{ Id = 42; Name = 'other'; NetworkAddress = "o'brien" } }
-                }
-            }
-            Resolve-SafeguardPolicyAssetId "O'Brien" | Should -Be 42
-            $script:RequestMock.Requests.Parameters.filter | Should -Be @("Name ieq 'O\'Brien'", "NetworkAddress ieq 'O\'Brien'")
-        }
-
-        It 'reports none and ambiguous matches' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET PolicyAssets' = { } }
-            { Resolve-SafeguardPolicyAssetId 'srv' } | Should -Throw "Unable to find policy asset matching 'srv'"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET PolicyAssets' = { [pscustomobject]@{ Id = 1; Name = 'srv' }; [pscustomobject]@{ Id = 2; Name = 'SRV' } }
-            }
-            { Resolve-SafeguardPolicyAssetId 'srv' } | Should -Throw "Found 2 policy assets matching 'srv'"
-        }
-    }
-
     Context 'Resolve-SafeguardPolicyAccountId' {
-        It 'scopes a plain name to -AssetId' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET PolicyAccounts' = { [pscustomobject]@{ Id = 44; Name = 'root'; Asset = [pscustomobject]@{ Id = 4 } } }
-            }
-            Resolve-SafeguardPolicyAccountId -AssetId 4 'root' | Should -Be 44
-            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Asset.Id eq 4 and Name ieq 'root'"
-        }
-
         It 'rejects a qualified name for a different asset than -AssetId' {
             Mock Resolve-SafeguardPolicyAssetId -ModuleName policies { 5 }
             { Resolve-SafeguardPolicyAccountId -AssetId 4 'srv\root' } |
@@ -69,135 +56,21 @@ Describe 'Policy resolvers' {
             $script:RequestMock.Requests.Count | Should -Be 0
         }
 
-        It 'reports none and ambiguous matches' {
+        It 'names the qualifying asset when a qualified account is missing' {
+            Mock Resolve-SafeguardPolicyAssetId -ModuleName policies { 5 }
             $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET PolicyAccounts' = { } }
-            { Resolve-SafeguardPolicyAccountId 'root' } | Should -Throw "Unable to find policy account matching 'root'"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET PolicyAccounts' = {
-                    [pscustomobject]@{ Id = 1; Name = 'root'; Asset = [pscustomobject]@{ Id = 4 } }
-                    [pscustomobject]@{ Id = 2; Name = 'root'; Asset = [pscustomobject]@{ Id = 5 } }
-                }
-            }
-            { Resolve-SafeguardPolicyAccountId 'root' } | Should -Throw "Found 2 policy accounts matching 'root'"
-        }
-    }
-
-    Context 'Resolve-SafeguardAccessPolicyId' {
-        It 'resolves a single unwrapped policy within an entitlement' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AccessPolicies' = { [pscustomobject]@{ Id = 42 } } }
-            Resolve-SafeguardAccessPolicyId -EntitlementId 3 'Admin' | Should -Be 42
-            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "RoleId eq 3 and Name ieq 'Admin'"
-        }
-
-        It 'keeps the entitlement scope when retrying with a q search' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AccessPolicies' = {
-                    param($Request)
-                    if ($Request.Parameters.filter -like '*Name*') { throw 'filter rejected' }
-                    [pscustomobject]@{ Id = 43 }
-                }
-            }
-            Resolve-SafeguardAccessPolicyId -EntitlementId 3 'Admin' | Should -Be 43
-            $script:RequestMock.Requests[1].Parameters.q | Should -BeExactly 'Admin'
-            $script:RequestMock.Requests[1].Parameters.filter | Should -BeExactly 'RoleId eq 3'
-        }
-
-        It 'reports none and ambiguous matches' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AccessPolicies' = { } }
-            { Resolve-SafeguardAccessPolicyId 'Admin' } | Should -Throw "Unable to find access policy matching 'Admin'"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AccessPolicies' = { [pscustomobject]@{ Id = 1 }; [pscustomobject]@{ Id = 2 } } }
-            { Resolve-SafeguardAccessPolicyId 'Admin' } | Should -Throw "Found 2 access policies matching 'Admin'"
-        }
-
-        It 'escapes and exactly matches the name with -RequireExactName' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AccessPolicies' = {
-                    [pscustomobject]@{ Id = 1; Name = "o'brien"; RoleId = 3 }
-                    [pscustomobject]@{ Id = 2; Name = "O'Brien 2"; RoleId = 3 }
-                    [pscustomobject]@{ Id = 3; Name = "O'Brien"; RoleId = 9 }
-                }
-            }
-            Resolve-SafeguardAccessPolicyId -EntitlementId 3 "O'Brien" -RequireExactName | Should -Be 1
-            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "RoleId eq 3 and Name ieq 'O\'Brien'"
-        }
-
-        It 'reports exact-name misses and ambiguity with -RequireExactName' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AccessPolicies' = { } }
-            { Resolve-SafeguardAccessPolicyId -EntitlementId 3 'Admin' -RequireExactName } |
-                Should -Throw "Unable to find access policy named 'Admin' in entitlement Id 3"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AccessPolicies' = {
-                    [pscustomobject]@{ Id = 1; Name = 'Admin'; RoleId = 3; RoleName = 'Ops' }
-                    [pscustomobject]@{ Id = 2; Name = 'admin'; RoleId = 4; RoleName = 'Dev' }
-                }
-            }
-            { Resolve-SafeguardAccessPolicyId 'Admin' -RequireExactName } | Should -Throw (
-                "Access policy name 'Admin' is ambiguous: Id 1 in entitlement 'Ops' (Id 3); Id 2 in entitlement 'Dev' (Id 4). " +
-                'Specify the entitlement or the policy Id')
-        }
-    }
-
-    Context 'Resolve-SafeguardExactEntitlementId' {
-        It 'verifies <Case> by reading the entitlement' -TestCases @(
-            @{ Case = 'an integer'; Value = 7 }
-            @{ Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
-        ) {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Roles/7' = { [pscustomobject]@{ Id = 7; Name = 'Ops' } } }
-            Resolve-SafeguardExactEntitlementId $Value | Should -Be 7
-        }
-
-        It 'reports a missing entitlement ID' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Roles/7' = { throw 'Not found' } }
-            { Resolve-SafeguardExactEntitlementId 7 } | Should -Throw 'Unable to find entitlement with Id 7'
-        }
-
-        It 'escapes and exactly matches the name' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET Roles' = { [pscustomobject]@{ Id = 1; Name = "o'brien" }; [pscustomobject]@{ Id = 2; Name = "O'Brien 2" } }
-            }
-            Resolve-SafeguardExactEntitlementId "O'Brien" | Should -Be 1
-            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Name ieq 'O\'Brien'"
-        }
-
-        It 'reports none and ambiguous matches' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Roles' = { } }
-            { Resolve-SafeguardExactEntitlementId 'Ops' } | Should -Throw "Unable to find entitlement named 'Ops'"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Roles' = { [pscustomobject]@{ Id = 1; Name = 'Ops' }; [pscustomobject]@{ Id = 2; Name = 'OPS' } } }
-            { Resolve-SafeguardExactEntitlementId 'Ops' } | Should -Throw "Found 2 entitlements named 'Ops'; specify the entitlement by Id"
+            { Resolve-SafeguardPolicyAccountId 'srv\root' } | Should -Throw "Unable to find policy account named 'root' on policy asset 'srv'"
+            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Asset.Id eq 5 and Name ieq 'root'"
         }
     }
 
     Context 'Resolve-SafeguardAccessPolicyCopySourceId' {
-        It 'rejects an empty source' {
-            { Resolve-SafeguardAccessPolicyCopySourceId ' ' } | Should -Throw 'Access policy to copy cannot be null or empty'
-        }
-
-        It 'resolves an unqualified name across entitlements' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AccessPolicies' = { [pscustomobject]@{ Id = 42; Name = 'Admin'; RoleId = 3 } } }
-            Resolve-SafeguardAccessPolicyCopySourceId 'admin' | Should -Be 42
-            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Name ieq 'admin'"
-        }
-
-        It 'reports none and ambiguous unqualified names' {
+        It 'names the qualifying entitlement when a qualified policy is missing' {
+            Mock Resolve-SafeguardExactEntitlementId -ModuleName policies { 7 }
             $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AccessPolicies' = { } }
-            { Resolve-SafeguardAccessPolicyCopySourceId 'Admin' } | Should -Throw "Unable to find access policy named 'Admin'"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AccessPolicies' = {
-                    [pscustomobject]@{ Id = 1; Name = 'Admin'; RoleId = 3; RoleName = 'Ops' }
-                    [pscustomobject]@{ Id = 2; Name = 'Admin'; RoleId = 4; RoleName = 'Dev' }
-                }
-            }
-            { Resolve-SafeguardAccessPolicyCopySourceId 'Admin' } | Should -Throw (
-                "Access policy name 'Admin' is ambiguous: Id 1 in entitlement 'Ops' (Id 3); Id 2 in entitlement 'Dev' (Id 4). " +
-                "Specify it as 'entitlement\policy' or by Id")
+            { Resolve-SafeguardAccessPolicyCopySourceId 'Ops\Admin' } | Should -Throw "Unable to find access policy named 'Admin' in entitlement 'Ops'"
         }
     }
-
     Context 'Resolve-SafeguardAccessPolicyApproverSets' {
         BeforeEach {
             Mock Get-SafeguardUser -ModuleName policies { [pscustomobject]@{ Id = 100 + "$UserToGet".Length } }

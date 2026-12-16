@@ -10,65 +10,28 @@ BeforeAll {
 AfterAll {
     Restore-SgPsUnitSession $script:SavedSession
 }
+Describe '<Resolver> contract' -ForEach @(
+    @{ Module = 'discovery'; Resolver = 'Resolve-SafeguardAccountDiscoveryScheduleId'; Path = 'AssetPartitions/AccountDiscoverySchedules'
+       Fields = @('Name'); Noun = 'account discovery schedule'; Nouns = 'account discovery schedules' }
+    @{ Module = 'discovery'; Resolver = 'Resolve-SafeguardAccountDiscoveryScheduleId'; Path = 'AssetPartitions/3/AccountDiscoverySchedules'
+       Fields = @('Name'); Noun = 'account discovery schedule'; Nouns = 'account discovery schedules'
+       Arguments = @{ AssetPartitionId = 3 }; Scope = ' in asset partition (Id=3)' }
+) {
+    . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
+}
 
-Describe 'Resolve-SafeguardAccountDiscoveryScheduleId' {
+Describe 'Resolve-SafeguardAccountDiscoveryScheduleId partition scope' {
     BeforeEach {
-        Set-SgPsUnitSession
+        Set-SgPsUnitSession @{ Appliance = '192.0.2.10'; AccessToken = 'unit-test-token'; Version = 4; AssetPartitionId = 5 }
         Mock Invoke-SafeguardMethod -ModuleName discovery {
             Invoke-SgPsUnitRequestMock $script:RequestMock $Service $Method $RelativeUrl -Parameters $Parameters -Body $Body
         }
-        $script:RequestMock = New-SgPsUnitRequestMock @{}
     }
 
-    It 'passes through <Case> without a partition or request' -TestCases @(
-        @{ Case = 'an integer'; Value = 7 }
-        @{ Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
-    ) {
-        Resolve-SafeguardAccountDiscoveryScheduleId $Value | Should -Be 7
-        $script:RequestMock.Requests.Count | Should -Be 0
-    }
-
-    It 'checks that an ID exists in the partition' {
-        $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetPartitions/3/AccountDiscoverySchedules' = { [pscustomobject]@{ Id = 7 } } }
-        Resolve-SafeguardAccountDiscoveryScheduleId 7 -AssetPartitionId 3 | Should -Be 7
-        $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly 'Id eq 7'
-
-        $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetPartitions/3/AccountDiscoverySchedules' = { } }
-        { Resolve-SafeguardAccountDiscoveryScheduleId 7 -AssetPartitionId 3 } |
-            Should -Throw "Unable to find account discovery schedule matching '7' in asset partition (Id=3)"
-    }
-
-    It 'resolves a single unwrapped schedule by name <Case>' -TestCases @(
-        @{ Case = 'across partitions'; Partition = 0; Path = 'AssetPartitions/AccountDiscoverySchedules' }
-        @{ Case = 'within a partition'; Partition = 3; Path = 'AssetPartitions/3/AccountDiscoverySchedules' }
-    ) {
-        $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $Path" = { [pscustomobject]@{ Id = 42 } } }
-        Resolve-SafeguardAccountDiscoveryScheduleId 'Nightly' -AssetPartitionId $Partition | Should -Be 42
-        $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Name ieq 'Nightly'"
-        $script:RequestMock.Requests[0].Parameters.fields | Should -BeExactly 'Id'
-    }
-
-    It 'retries with a q search when the filter request fails' {
+    It 'uses the session asset partition' {
         $script:RequestMock = New-SgPsUnitRequestMock @{
-            'Core GET AssetPartitions/AccountDiscoverySchedules' = {
-                param($Request)
-                if ($Request.Parameters.filter) { throw 'filter rejected' }
-                [pscustomobject]@{ Id = 43 }
-            }
+            'Core GET AssetPartitions/5/AccountDiscoverySchedules' = { [pscustomobject]@{ Id = 42; Name = 'Nightly' } }
         }
-        Resolve-SafeguardAccountDiscoveryScheduleId 'Nightly' | Should -Be 43
-        $script:RequestMock.Requests[1].Parameters.q | Should -BeExactly 'Nightly'
-    }
-
-    It 'reports none and ambiguous matches with the partition suffix' {
-        $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetPartitions/3/AccountDiscoverySchedules' = { } }
-        { Resolve-SafeguardAccountDiscoveryScheduleId 'Nightly' -AssetPartitionId 3 } |
-            Should -Throw "Unable to find account discovery schedule matching 'Nightly' in asset partition (Id=3)"
-
-        $script:RequestMock = New-SgPsUnitRequestMock @{
-            'Core GET AssetPartitions/3/AccountDiscoverySchedules' = { [pscustomobject]@{ Id = 1 }; [pscustomobject]@{ Id = 2 } }
-        }
-        { Resolve-SafeguardAccountDiscoveryScheduleId 'Nightly' -AssetPartitionId 3 } |
-            Should -Throw "Found 2 account discovery schedules matching 'Nightly' in asset partition (Id=3)"
+        Resolve-SafeguardAccountDiscoveryScheduleId 'Nightly' | Should -Be 42
     }
 }

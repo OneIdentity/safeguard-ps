@@ -53,6 +53,28 @@ Describe 'Event resolvers' {
             $script:RequestMock.Requests[3].Parameters.filter | Should -BeExactly "Description icontains 'gone'"
         }
 
+        It 'escapes the search text in the description filter' {
+            $script:RequestMock = New-SgPsUnitRequestMock @{
+                "Core GET Events/O'Brien*" = { throw 'Not found' }
+                'Core GET Events' = {
+                    param($Request)
+                    if ($Request.Parameters.filter) { [pscustomobject]@{ Name = 'UserDeleted' } }
+                    else { & $script:Catalog }
+                }
+                'Core GET Events/UserDeleted' = { [pscustomobject]@{ Name = 'UserDeleted' } }
+            }
+            (Resolve-Event "O'Brien*").Name | Should -BeExactly 'UserDeleted'
+            $script:RequestMock.Requests[3].Parameters.filter | Should -BeExactly "Description icontains 'O\'Brien\*'"
+        }
+
+        It 'matches names and categories literally rather than as a regex' {
+            $script:RequestMock = New-SgPsUnitRequestMock @{
+                'Core GET Events/(' = { throw 'Not found' }
+                'Core GET Events' = { param($Request) if (-not $Request.Parameters.filter) { & $script:Catalog } }
+            }
+            { Resolve-Event '(' } | Should -Throw "Unable to find event matching '('..."
+        }
+
         It 'prompts when several events match' {
             Mock Read-Host -ModuleName events { 'UserDeleted' }
             $script:RequestMock = New-SgPsUnitRequestMock @{

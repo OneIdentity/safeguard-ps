@@ -4,24 +4,37 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\UnitTestHelpers.psm1')
     Get-SgPsUnitImportPath federation | ForEach-Object { Import-Module $_ }
+    $script:SavedSession = Save-SgPsUnitSession
 }
 
-Describe 'Resolve-SafeguardExternalFederationIdentityProviderId' {
+AfterAll {
+    Restore-SgPsUnitSession $script:SavedSession
+}
+Describe '<Resolver> contract' -ForEach @(
+    @{ Module = 'federation'; Resolver = 'Resolve-SafeguardExternalFederationIdentityProviderId'; Path = 'IdentityProviders'; Fields = @('Name')
+       Noun = 'external federation identity provider'; Nouns = 'external federation identity providers'
+       Extra = @{ TypeReferenceName = 'ExternalFederation' }; NoIdPassThrough = $true }
+) {
+    . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
+}
+
+Describe 'Resolve-SafeguardExternalFederationIdentityProviderId provider type' {
     BeforeEach {
         Mock Invoke-SafeguardMethod -ModuleName federation {
             Invoke-SgPsUnitRequestMock $script:RequestMock $Service $Method $RelativeUrl -Parameters $Parameters -Body $Body
         }
-        $script:RequestMock = New-SgPsUnitRequestMock @{}
     }
 
-    It 'reads <Case> and checks its provider type' -TestCases @(
-        @{ Case = 'an integer'; Value = 7 }
-        @{ Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
+    It 'reads ID <Label> and checks its provider type' -TestCases @(
+        @{ Label = '7'; Value = 7 }
+        @{ Label = "'7'"; Value = '7' }
+        @{ Label = 'object Id 7'; Value = [pscustomobject]@{ Id = 7 } }
     ) {
         $script:RequestMock = New-SgPsUnitRequestMock @{
             'Core GET IdentityProviders/7' = { [pscustomobject]@{ Id = 7; TypeReferenceName = 'ExternalFederation' } }
         }
         Resolve-SafeguardExternalFederationIdentityProviderId $Value | Should -Be 7
+        $script:RequestMock.Requests.Count | Should -Be 1
     }
 
     It 'rejects an ID for a different provider type' {
@@ -32,30 +45,11 @@ Describe 'Resolve-SafeguardExternalFederationIdentityProviderId' {
             Should -Throw "Identity provider '7' is of type 'ActiveDirectory', not ExternalFederation"
     }
 
-    It 'resolves a single unwrapped provider by escaped name' {
-        $script:RequestMock = New-SgPsUnitRequestMock @{
-            'Core GET IdentityProviders' = { [pscustomobject]@{ Id = 42; TypeReferenceName = 'ExternalFederation' } }
-        }
-        Resolve-SafeguardExternalFederationIdentityProviderId "O'Brien IdP" | Should -Be 42
-        $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Name ieq 'O\'Brien IdP'"
-    }
-
     It 'ignores providers of other types when matching by name' {
         $script:RequestMock = New-SgPsUnitRequestMock @{
-            'Core GET IdentityProviders' = { [pscustomobject]@{ Id = 1; TypeReferenceName = 'Local' } }
+            'Core GET IdentityProviders' = { [pscustomobject]@{ Id = 1; Name = 'IdP'; TypeReferenceName = 'Local' } }
         }
         { Resolve-SafeguardExternalFederationIdentityProviderId 'IdP' } |
-            Should -Throw "Unable to find external federation identity provider matching 'IdP'"
-    }
-
-    It 'throws with the count when the name is ambiguous' {
-        $script:RequestMock = New-SgPsUnitRequestMock @{
-            'Core GET IdentityProviders' = {
-                [pscustomobject]@{ Id = 1; TypeReferenceName = 'ExternalFederation' }
-                [pscustomobject]@{ Id = 2; TypeReferenceName = 'ExternalFederation' }
-            }
-        }
-        { Resolve-SafeguardExternalFederationIdentityProviderId 'IdP' } |
-            Should -Throw "Found 2 external federation identity providers matching 'IdP'"
+            Should -Throw "Unable to find external federation identity provider named 'IdP'"
     }
 }

@@ -10,6 +10,14 @@ BeforeAll {
 AfterAll {
     Restore-SgPsUnitSession $script:SavedSession
 }
+Describe '<Resolver> contract' -ForEach @(
+    @{ Module = 'assetpartitions'; Resolver = 'Resolve-SafeguardAssetPartitionId'; Path = 'AssetPartitions'; Fields = @('Name')
+       Noun = 'asset partition'; Nouns = 'asset partitions' }
+    @{ Module = 'assetpartitions'; Resolver = 'Resolve-SafeguardAssetPartitionId -RequireExactName'; Path = 'AssetPartitions'; Fields = @('Name')
+       Noun = 'asset partition'; Nouns = 'asset partitions'; Invoke = { param($Value) Resolve-SafeguardAssetPartitionId $Value -RequireExactName } }
+) {
+    . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
+}
 
 Describe 'Asset partition resolvers' {
     BeforeEach {
@@ -21,80 +29,14 @@ Describe 'Asset partition resolvers' {
     }
 
     Context 'Resolve-SafeguardAssetPartitionId' {
-        It 'passes through <Case> without a request' -TestCases @(
-            @{ Case = 'an integer'; Value = 7; Exact = $false }
-            @{ Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 }; Exact = $false }
-            @{ Case = 'an integer with -RequireExactName'; Value = 7; Exact = $true }
+        It 'passes through the Macrocosm partition ID <Label>' -TestCases @(
+            @{ Label = '-1'; Value = -1 }
+            @{ Label = "'-1'"; Value = '-1' }
         ) {
-            Resolve-SafeguardAssetPartitionId $Value -RequireExactName:$Exact | Should -Be 7
+            Resolve-SafeguardAssetPartitionId $Value | Should -Be -1
             $script:RequestMock.Requests.Count | Should -Be 0
         }
-
-        It 'resolves a single unwrapped partition by name' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AssetPartitions' = { [pscustomobject]@{ Id = 42 } }
-            }
-            Resolve-SafeguardAssetPartitionId 'Lab' | Should -Be 42
-            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Name ieq 'Lab'"
-            $script:RequestMock.Requests[0].Parameters.fields | Should -BeExactly 'Id'
-        }
-
-        It 'retries with a q search when the filter request fails' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AssetPartitions' = {
-                    param($Request)
-                    if ($Request.Parameters.filter) { throw 'filter rejected' }
-                    [pscustomobject]@{ Id = 43 }
-                }
-            }
-            Resolve-SafeguardAssetPartitionId 'Lab' | Should -Be 43
-            $script:RequestMock.Requests[1].Parameters.q | Should -BeExactly 'Lab'
-        }
-
-        It 'throws when nothing matches' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetPartitions' = { } }
-            { Resolve-SafeguardAssetPartitionId 'Lab' } | Should -Throw "Unable to find asset partition matching 'Lab'"
-        }
-
-        It 'throws with the count when the name is ambiguous' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AssetPartitions' = { [pscustomobject]@{ Id = 1 }; [pscustomobject]@{ Id = 2 } }
-            }
-            { Resolve-SafeguardAssetPartitionId 'Lab' } | Should -Throw "Found 2 asset partitions matching 'Lab'"
-        }
-
-        It 'escapes the name and keeps only case-insensitive exact matches with -RequireExactName' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AssetPartitions' = {
-                    [pscustomobject]@{ Id = 1; Name = "o'brien lab" }
-                    [pscustomobject]@{ Id = 2; Name = "O'Brien Lab 2" }
-                }
-            }
-            Resolve-SafeguardAssetPartitionId "O'Brien Lab" -RequireExactName | Should -Be 1
-            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Name ieq 'O\'Brien Lab'"
-            $script:RequestMock.Requests[0].Parameters.fields | Should -BeExactly 'Id,Name'
-        }
-
-        It 'reports exact-name misses and ambiguity with -RequireExactName' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AssetPartitions' = { [pscustomobject]@{ Id = 1; Name = 'Lab 2' } }
-            }
-            { Resolve-SafeguardAssetPartitionId 'Lab' -RequireExactName } | Should -Throw "Unable to find asset partition named 'Lab'"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AssetPartitions' = { [pscustomobject]@{ Id = 1; Name = 'Lab' }; [pscustomobject]@{ Id = 2; Name = 'LAB' } }
-            }
-            { Resolve-SafeguardAssetPartitionId 'Lab' -RequireExactName } |
-                Should -Throw "Found 2 asset partitions named 'Lab'; specify the asset partition by Id"
-        }
-
-        It 'does not fall back to a q search with -RequireExactName' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetPartitions' = { throw 'filter rejected' } }
-            { Resolve-SafeguardAssetPartitionId 'Lab' -RequireExactName } | Should -Throw '*filter rejected*'
-            $script:RequestMock.Requests.Count | Should -Be 1
-        }
     }
-
     Context 'Resolve-AssetPartitionIdFromSafeguardSession' {
         It 'prefers an explicit AssetPartitionId' {
             Set-SgPsUnitSession @{ Appliance = '192.0.2.10'; AccessToken = 'unit-test-token'; AssetPartitionId = 5 }

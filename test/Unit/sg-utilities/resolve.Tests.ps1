@@ -10,6 +10,12 @@ BeforeAll {
 AfterAll {
     Restore-SgPsUnitSession $script:SavedSession
 }
+Describe '<Resolver> contract' -ForEach @(
+    @{ Module = 'sg-utilities'; Resolver = 'Resolve-ReasonCodeId'; Path = 'ReasonCodes'; Fields = @('Name')
+       Noun = 'reason code'; Nouns = 'reason codes' }
+) {
+    . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
+}
 
 Describe 'Shared resolvers' {
     BeforeEach {
@@ -22,32 +28,47 @@ Describe 'Shared resolvers' {
         $script:RequestMock = New-SgPsUnitRequestMock @{}
     }
 
-    Context 'Asset and account fallbacks to directories' {
-        It 'Resolve-SafeguardAssetId passes through <Case> without a request' -TestCases @(
-            @{ Case = 'an integer'; Value = 7 }
-            @{ Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
+    Context 'Resolve-SafeguardAssetOrDirectoryId' {
+        It 'passes through ID <Label> without a request' -TestCases @(
+            @{ Label = '7'; Value = 7 }
+            @{ Label = "'7'"; Value = '7' }
+            @{ Label = 'object Id 7'; Value = [pscustomobject]@{ Id = 7 } }
         ) {
-            sg-utilities\Resolve-SafeguardAssetId $Value | Should -Be 7
+            Resolve-SafeguardAssetOrDirectoryId $Value | Should -Be 7
             $script:RequestMock.Requests.Count | Should -Be 0
         }
 
-        It 'Resolve-SafeguardAssetId resolves a directory when no asset matches' {
+        It 'resolves a directory when no asset matches' {
             $script:RequestMock = New-SgPsUnitRequestMock @{
                 'Core GET Assets' = {
                     param($Request)
-                    if ($Request.Parameters.filter -like 'IsDirectory eq true and Name*') { [pscustomobject]@{ Id = 42 } }
+                    if ($Request.Parameters.filter -like 'IsDirectory eq true and Name*') { [pscustomobject]@{ Id = 42; Name = 'corp' } }
+                    else { [pscustomobject]@{ Id = 1; Name = 'corp2'; NetworkAddress = 'corp2' } }
                 }
             }
-            sg-utilities\Resolve-SafeguardAssetId 'corp' | Should -Be 42
+            Resolve-SafeguardAssetOrDirectoryId 'corp' | Should -Be 42
         }
 
-        It 'Resolve-SafeguardAssetId reports when neither an asset nor a directory matches' {
+        It 'reports when neither an asset nor a directory matches' {
             $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Assets' = { } }
-            { sg-utilities\Resolve-SafeguardAssetId 'corp' } | Should -Throw "Cannot determine asset ID for 'corp'"
+            $thrown = { Resolve-SafeguardAssetOrDirectoryId 'corp' } | Should -Throw "Unable to find asset or directory matching 'corp'" -PassThru
+            $thrown.Exception | Should -BeOfType ([System.Management.Automation.ItemNotFoundException])
         }
 
+        It 'does not fall back to directories when <Case>' -TestCases @(
+            @{ Case = 'the asset name is ambiguous'; Expected = "Found 2 assets matching 'corp'; specify the asset by Id"
+               Response = { [pscustomobject]@{ Id = 1; Name = 'corp' }; [pscustomobject]@{ Id = 2; Name = 'CORP' } } }
+            @{ Case = 'the asset request fails'; Expected = '*Forbidden*'; Response = { throw 'Forbidden' } }
+        ) {
+            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Assets' = $Response }
+            { Resolve-SafeguardAssetOrDirectoryId 'corp' } | Should -Throw $Expected
+            $script:RequestMock.Requests.Count | Should -Be 1
+        }
+    }
+
+    Context 'Account fallbacks to directory accounts' {
         It 'Resolve-SafeguardAccountIdWithoutAssetId returns a single unwrapped asset account' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetAccounts' = { [pscustomobject]@{ Id = 44 } } }
+            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetAccounts' = { [pscustomobject]@{ Id = 44; Name = 'root' } } }
             Resolve-SafeguardAccountIdWithoutAssetId 'root' | Should -Be 44
             $script:RequestMock.Requests.Count | Should -Be 1
         }
@@ -56,7 +77,7 @@ Describe 'Shared resolvers' {
             $script:RequestMock = New-SgPsUnitRequestMock @{
                 'Core GET AssetAccounts' = {
                     param($Request)
-                    if ($script:RequestMock.Requests.Count -gt 1) { [pscustomobject]@{ Id = 45 } }
+                    if ($script:RequestMock.Requests.Count -gt 1) { [pscustomobject]@{ Id = 45; Name = 'svc' } }
                 }
             }
             Resolve-SafeguardAccountIdWithoutAssetId 'svc' | Should -Be 45
@@ -65,57 +86,36 @@ Describe 'Shared resolvers' {
 
         It 'Resolve-SafeguardAccountIdWithoutAssetId reports when no account matches' {
             $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetAccounts' = { } }
-            { Resolve-SafeguardAccountIdWithoutAssetId 'svc' } | Should -Throw "Cannot determine account ID for 'svc'"
+            { Resolve-SafeguardAccountIdWithoutAssetId 'svc' } | Should -Throw "Unable to find account named 'svc'"
         }
 
         It 'Resolve-SafeguardAccountIdWithAssetId searches the asset, then the directory, accounts' {
             $script:RequestMock = New-SgPsUnitRequestMock @{
                 'Core GET Assets/4/Accounts' = {
                     param($Request)
-                    if ($script:RequestMock.Requests.Count -gt 1) { [pscustomobject]@{ Id = 46 } }
+                    if ($script:RequestMock.Requests.Count -gt 1) { [pscustomobject]@{ Id = 46; Name = 'svc' } }
                 }
             }
             Resolve-SafeguardAccountIdWithAssetId 4 'svc' | Should -Be 46
             $script:RequestMock.Requests.RelativeUrl | Should -Be @('Assets/4/Accounts', 'Assets/4/Accounts')
         }
-    }
 
-    Context 'Resolve-ReasonCodeId' {
-        It 'passes through <Case> without a request' -TestCases @(
-            @{ Case = 'an integer'; Value = 7 }
-            @{ Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
+        It 'Resolve-SafeguardAccountIdWithAssetId reports the asset scope when nothing matches' {
+            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Assets/4/Accounts' = { } }
+            { Resolve-SafeguardAccountIdWithAssetId 4 'svc' } | Should -Throw "Unable to find account named 'svc' on asset (Id=4)"
+        }
+
+        It '<Resolver> does not fall back when the account name is ambiguous' -TestCases @(
+            @{ Resolver = 'Resolve-SafeguardAccountIdWithoutAssetId'; Path = 'AssetAccounts'; Invoke = { Resolve-SafeguardAccountIdWithoutAssetId 'svc' } }
+            @{ Resolver = 'Resolve-SafeguardAccountIdWithAssetId'; Path = 'Assets/4/Accounts'; Invoke = { Resolve-SafeguardAccountIdWithAssetId 4 'svc' } }
         ) {
-            Resolve-ReasonCodeId $Value | Should -Be 7
-            $script:RequestMock.Requests.Count | Should -Be 0
-        }
-
-        It 'resolves a single unwrapped reason code by name' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET ReasonCodes' = { [pscustomobject]@{ Id = 42 } } }
-            Resolve-ReasonCodeId 'Audit' | Should -Be 42
-            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Name ieq 'Audit'"
-        }
-
-        It 'retries with a q search when the filter request fails' {
             $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET ReasonCodes' = {
-                    param($Request)
-                    if ($Request.Parameters.filter) { throw 'filter rejected' }
-                    [pscustomobject]@{ Id = 43 }
-                }
+                "Core GET $Path" = { [pscustomobject]@{ Id = 1; Name = 'svc' }; [pscustomobject]@{ Id = 2; Name = 'SVC' } }
             }
-            Resolve-ReasonCodeId 'Audit' | Should -Be 43
-            $script:RequestMock.Requests[1].Parameters.q | Should -BeExactly 'Audit'
-        }
-
-        It 'reports none and ambiguous matches' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET ReasonCodes' = { } }
-            { Resolve-ReasonCodeId 'Audit' } | Should -Throw "Unable to find reason code registration matching 'Audit'"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET ReasonCodes' = { [pscustomobject]@{ Id = 1 }; [pscustomobject]@{ Id = 2 } } }
-            { Resolve-ReasonCodeId 'Audit' } | Should -Throw "Found 2 reason code registration matching 'Audit'"
+            { & $Invoke } | Should -Throw 'Found 2 accounts named*'
+            $script:RequestMock.Requests.Count | Should -Be 1
         }
     }
-
     Context 'Resolve-DomainNameFromIdentityProvider' {
         BeforeEach {
             Mock Write-Host -ModuleName sg-utilities { }

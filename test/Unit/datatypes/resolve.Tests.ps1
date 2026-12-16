@@ -54,6 +54,20 @@ Describe 'Interactive data type resolvers' {
             { Resolve-SafeguardPlatform 'Nope' } | Should -Throw "Unable to find platform matching 'Nope'..."
         }
 
+        It 'escapes the search text in both filters' {
+            $script:RequestMock = New-SgPsUnitRequestMock @{
+                'Core GET Platforms' = {
+                    param($Request)
+                    if ($Request.Parameters.filter -like '*icontains*') { throw 'filter rejected' }
+                    [pscustomobject]@{ Id = 526 }
+                }
+            }
+            Resolve-SafeguardPlatform "O'Brien*" | Should -Be 526
+            @($script:RequestMock.Requests.Parameters.filter) | Should -Be @(
+                "DisplayName icontains 'O\'Brien\*' and Id ge 500"
+                "DisplayName contains 'O\'Brien\*' and Id ge 500")
+        }
+
         It 'prompts until an ambiguous search is narrowed to an ID' {
             Mock Read-Host -ModuleName datatypes { '524' }
             $script:RequestMock = New-SgPsUnitRequestMock @{
@@ -84,6 +98,21 @@ Describe 'Interactive data type resolvers' {
             $script:RequestMock.Requests[1].Parameters.filter | Should -BeExactly "Id ge 500 and Id ne 522 and DeviceClass eq 'Directory'"
         }
 
+        It 'escapes the search text in filters but not in the q search' {
+            $script:RequestMock = New-SgPsUnitRequestMock @{
+                'Core GET Platforms' = {
+                    param($Request)
+                    if ($Request.Parameters.filter -like '*icontains*') { throw 'filter rejected' }
+                    if ($Request.Parameters.q) { [pscustomobject]@{ Id = 534 } }
+                }
+            }
+            Resolve-SafeguardLdapDirectoryPlatform "O'Brien*" | Should -Be 534
+            $requests = $script:RequestMock.Requests
+            $requests[0].Parameters.filter | Should -BeExactly "DisplayName icontains 'O\'Brien\*' and DeviceClass eq 'Directory' and Id ne 522 and Id ge 500"
+            $requests[1].Parameters.filter | Should -BeExactly "DisplayName contains 'O\'Brien\*' and DeviceClass eq 'Directory' and Id ne 522 and Id ge 500"
+            $requests[2].Parameters.q | Should -BeExactly "O'Brien*"
+        }
+
         It 'reports no match' {
             $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Platforms' = { } }
             { Resolve-SafeguardLdapDirectoryPlatform 'Nope' } | Should -Throw "Unable to find platform matching 'Nope'..."
@@ -100,10 +129,16 @@ Describe 'Interactive data type resolvers' {
 
     Context 'Resolve-SafeguardServiceAccountCredentialType' {
         It 're-prompts until a listed option is chosen' {
-            $script:Answers = [System.Collections.Generic.Queue[string]]::new([string[]]@('9', '-1', '2'))
+            $script:Answers = [System.Collections.Generic.Queue[string]]::new([string[]]@('9', '-1', 'x', '', '2'))
             Mock Read-Host -ModuleName datatypes { $script:Answers.Dequeue() }
             Resolve-SafeguardServiceAccountCredentialType | Should -BeExactly 'SshKey'
-            Should -Invoke Read-Host -ModuleName datatypes -Times 3 -Exactly
+            Should -Invoke Read-Host -ModuleName datatypes -Times 5 -Exactly
+        }
+
+        It 'writes only the option list to the host' {
+            Mock Read-Host -ModuleName datatypes { '0' }
+            Resolve-SafeguardServiceAccountCredentialType | Should -BeExactly 'None'
+            Should -Invoke Write-Host -ModuleName datatypes -Times 0 -Exactly -ParameterFilter { $Object -isnot [string] }
         }
     }
 }

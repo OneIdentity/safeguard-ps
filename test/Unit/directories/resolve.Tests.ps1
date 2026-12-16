@@ -4,8 +4,12 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\UnitTestHelpers.psm1')
     Get-SgPsUnitImportPath assets, directories | ForEach-Object { Import-Module $_ }
+    $script:SavedSession = Save-SgPsUnitSession
 }
 
+AfterAll {
+    Restore-SgPsUnitSession $script:SavedSession
+}
 Describe 'Resolve-SafeguardDirectoryId - single result handling' {
     It 'Returns correct ID when API returns a single directory object' {
         # Simulate single PSCustomObject (as PS 5.1 delivers from Invoke-RestMethod)
@@ -76,6 +80,19 @@ Describe 'Resolve-SafeguardDirectoryIdentityProviderId - single result handling'
     }
 }
 
+Describe '<Resolver> contract' -ForEach @(
+    @{ Module = 'directories'; Resolver = 'Resolve-SafeguardDirectoryIdentityProviderId'; Path = 'IdentityProviders'
+       Fields = @('Name', 'DirectoryProperties.Domains.DomainName'); Noun = 'directory identity provider'; Nouns = 'directory identity providers' }
+    @{ Module = 'directories'; Resolver = 'Resolve-SafeguardDirectoryId'; Path = 'Assets'; Prefilter = 'IsDirectory eq true'
+       Fields = @('Name', 'NetworkAddress', 'DirectoryAssetProperties.Domains.DomainName'); Noun = 'directory'; Nouns = 'directories' }
+    @{ Module = 'directories'; Resolver = 'Resolve-SafeguardDirectoryAccountId'; Path = 'AssetAccounts'; Fields = @('Name')
+       Noun = 'account'; Nouns = 'accounts' }
+    @{ Module = 'directories'; Resolver = 'Resolve-SafeguardDirectoryAccountId -DirectoryId 4'; Path = 'Assets/4/Accounts'; Fields = @('Name')
+       Noun = 'account'; Nouns = 'accounts'; Scope = ' on directory (Id=4)'; Arguments = @{ DirectoryId = 4 } }
+) {
+    . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
+}
+
 Describe 'Directory resolvers' {
     BeforeEach {
         Mock Invoke-SafeguardMethod -ModuleName directories {
@@ -84,107 +101,26 @@ Describe 'Directory resolvers' {
         $script:RequestMock = New-SgPsUnitRequestMock @{}
     }
 
-    It '<Resolver> passes through <Case> without a request' -TestCases @(
-        @{ Resolver = 'Resolve-SafeguardDirectoryIdentityProviderId'; Case = 'an integer'; Value = 7 }
-        @{ Resolver = 'Resolve-SafeguardDirectoryIdentityProviderId'; Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
-        @{ Resolver = 'Resolve-SafeguardDirectoryId'; Case = 'an integer'; Value = 7 }
-        @{ Resolver = 'Resolve-SafeguardDirectoryId'; Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
-        @{ Resolver = 'Resolve-SafeguardDirectoryAccountId'; Case = 'an integer'; Value = 7 }
-        @{ Resolver = 'Resolve-SafeguardDirectoryAccountId'; Case = 'an object Id'; Value = [pscustomobject]@{ Id = 7 } }
+    It '<Resolver> matches any of several domain names' -TestCases @(
+        @{ Resolver = 'Resolve-SafeguardDirectoryIdentityProviderId'; Path = 'IdentityProviders'; Property = 'DirectoryProperties' }
+        @{ Resolver = 'Resolve-SafeguardDirectoryId'; Path = 'Assets'; Property = 'DirectoryAssetProperties' }
     ) {
-        & $Resolver $Value | Should -Be 7
-        $script:RequestMock.Requests.Count | Should -Be 0
-    }
-
-    Context 'Resolve-SafeguardDirectoryIdentityProviderId' {
-        It 'falls back from Name to domain name' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET IdentityProviders' = {
-                    param($Request)
-                    if ($Request.Parameters.Filter -like 'DirectoryProperties*') { [pscustomobject]@{ Id = 78 } }
+        $script:Property = $Property
+        $script:RequestMock = New-SgPsUnitRequestMock @{
+            "Core GET $Path" = {
+                param($Request)
+                if ($Request.Parameters.filter -like '*DomainName ieq*') {
+                    [pscustomobject]@{
+                        Id = 42; Name = 'Corp'
+                        $script:Property = [pscustomobject]@{
+                            Domains = @([pscustomobject]@{ DomainName = 'corp.example' }, [pscustomobject]@{ DomainName = 'child.corp.example' })
+                        }
+                    }
                 }
             }
-            Resolve-SafeguardDirectoryIdentityProviderId 'corp.example' | Should -Be 78
-            $script:RequestMock.Requests.Parameters.Filter |
-                Should -Be @("Name ieq 'corp.example'", "DirectoryProperties.Domains.DomainName ieq 'corp.example'")
         }
-
-        It 'retries with a q search when the filter request fails' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET IdentityProviders' = {
-                    param($Request)
-                    if ($Request.Parameters.Filter) { throw 'filter rejected' }
-                    [pscustomobject]@{ Id = 79 }
-                }
-            }
-            Resolve-SafeguardDirectoryIdentityProviderId 'corp' | Should -Be 79
-            $script:RequestMock.Requests[1].Parameters.q | Should -BeExactly 'corp'
-        }
-
-        It 'reports none and ambiguous matches' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET IdentityProviders' = { } }
-            { Resolve-SafeguardDirectoryIdentityProviderId 'corp' } |
-                Should -Throw "Unable to find directory identity provider matching 'corp'"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET IdentityProviders' = { [pscustomobject]@{ Id = 1 }; [pscustomobject]@{ Id = 2 } }
-            }
-            { Resolve-SafeguardDirectoryIdentityProviderId 'corp' } |
-                Should -Throw "Found 2 directory identity providers matching 'corp'"
-        }
+        & $Resolver 'CHILD.corp.example' | Should -Be 42
     }
-
-    Context 'Resolve-SafeguardDirectoryId' {
-        It 'searches directory assets by Name, NetworkAddress, then domain name' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Assets' = { } }
-            { Resolve-SafeguardDirectoryId 'corp' } | Should -Throw "Unable to find directory matching 'corp'"
-            $script:RequestMock.Requests.Parameters.filter | Should -Be @(
-                "IsDirectory eq true and Name ieq 'corp'"
-                "IsDirectory eq true and NetworkAddress ieq 'corp'"
-                "IsDirectory eq true and DirectoryAssetProperties.Domains.DomainName ieq 'corp'"
-            )
-        }
-
-        It 'propagates filter errors without a q search' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET Assets' = { throw 'filter rejected' } }
-            { Resolve-SafeguardDirectoryId 'corp' } | Should -Throw '*filter rejected*'
-            $script:RequestMock.Requests.Count | Should -Be 1
-        }
-    }
-
-    Context 'Resolve-SafeguardDirectoryAccountId' {
-        It 'searches <Path> <Case>' -TestCases @(
-            @{ Case = 'without a directory'; Arguments = @{}; Path = 'AssetAccounts' }
-            @{ Case = 'on a directory'; Arguments = @{ DirectoryId = 4 }; Path = 'Assets/4/Accounts' }
-        ) {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $Path" = { [pscustomobject]@{ Id = 44 } } }
-            Resolve-SafeguardDirectoryAccountId 'svc' @Arguments | Should -Be 44
-            $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly "Name ieq 'svc'"
-        }
-
-        It 'retries with a q search when the filter request fails' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AssetAccounts' = {
-                    param($Request)
-                    if ($Request.Parameters.filter) { throw 'filter rejected' }
-                    [pscustomobject]@{ Id = 45 }
-                }
-            }
-            Resolve-SafeguardDirectoryAccountId 'svc' | Should -Be 45
-            $script:RequestMock.Requests[1].Parameters.q | Should -BeExactly 'svc'
-        }
-
-        It 'reports none and ambiguous matches' {
-            $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetAccounts' = { } }
-            { Resolve-SafeguardDirectoryAccountId 'svc' } | Should -Throw "Unable to find account matching 'svc'"
-
-            $script:RequestMock = New-SgPsUnitRequestMock @{
-                'Core GET AssetAccounts' = { [pscustomobject]@{ Id = 1 }; [pscustomobject]@{ Id = 2 } }
-            }
-            { Resolve-SafeguardDirectoryAccountId 'svc' } | Should -Throw "Found 2 accounts matching 'svc'"
-        }
-    }
-
     Context 'Resolve-SafeguardDirectoryAccountTarget' {
         BeforeEach {
             Mock Resolve-SafeguardAssetId -ModuleName directories { 4 }
