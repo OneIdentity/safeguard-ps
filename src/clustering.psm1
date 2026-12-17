@@ -856,7 +856,8 @@ function Unlock-SafeguardCluster
         Wait-ForClusterOperation -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Timeout $Timeout
     }
 }
-New-Alias -Name Clear-SafeguardClusterOperation -Value Unlock-SafeguardCluster
+# The manifest can reload this module after a direct import has already defined the alias.
+Set-Alias -Name Clear-SafeguardClusterOperation -Value Unlock-SafeguardCluster -Scope Local
 
 <#
 .SYNOPSIS
