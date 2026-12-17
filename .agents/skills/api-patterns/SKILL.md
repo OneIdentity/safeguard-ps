@@ -52,6 +52,9 @@ parameter names before calling any cmdlet.**
 - Always use `ConvertTo-Json -Depth 100`.
 - Pass query options through `-Parameters`.
 - Use short filter operators such as `sw`, `ew`, and `contains`.
+- `Invoke-SafeguardMethod` enumerates non-empty JSON arrays but emits an empty `[]` as one
+  empty-array object, so `@(...)` has a count of 1. Flatten with `ForEach-Object { $_ }` before
+  counting or indexing, or test with `-not`.
 
 ## 1. Exploring the Safeguard API
 

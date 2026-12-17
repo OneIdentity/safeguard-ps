@@ -176,7 +176,9 @@ BeforeEach {
 
 Routes use the key `Service Method RelativeUrl`. Each route script block receives a request object
 with `Service`, `Method`, `RelativeUrl`, `Parameters`, and `Body`. The mock appends it to `.Requests`
-before responding or throwing for an unexpected request. To fake an appliance session, pair
+before responding or throwing for an unexpected request. A route that outputs nothing does not
+match the appliance for empty collections: `Invoke-SafeguardMethod` emits an empty JSON array as
+one empty-array object, so return `, @()` to model it. To fake an appliance session, pair
 `Save-SgPsUnitSession` and `Restore-SgPsUnitSession` in setup and cleanup. Use `Set-SgPsUnitSession`
 for synthetic defaults, or pass `-Session` with a custom hashtable or `$null`.
 
