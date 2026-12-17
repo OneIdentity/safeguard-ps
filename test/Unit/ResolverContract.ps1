@@ -14,6 +14,8 @@
 #   Scope       Optional message suffix such as " in asset partition (Id=3)".
 #   IdProperty  Optional result property holding the ID (dotted path allowed); defaults to Id.
 #   NoIdPassThrough  Set when the resolver must read the object for an ID.
+#   IdScope     Optional @{ Path; Filter; Scope } for resolvers that verify an ID with one request; Filter is a
+#               format string for the ID, and Scope overrides the not-found message suffix.
 #   Extra       Optional properties added to every name lookup result.
 #   Hint        Optional ambiguity clause; defaults to "specify the <SpecifyNoun> by Id".
 #   Qualify     Optional format string that wraps the name, such as 'corp\{0}'; messages show the bare name and Scope.
@@ -45,19 +47,48 @@ BeforeEach {
     }
 }
 
-It 'passes through ID <Label> without a request' -Skip:([bool]$NoIdPassThrough) -TestCases @(
-    @{ Label = '7'; Value = 7; Expected = 7 }
-    @{ Label = "'7'"; Value = '7'; Expected = 7 }
-    @{ Label = 'object Id 7'; Value = [pscustomobject]@{ Id = 7; Name = 'ignored' }; Expected = 7 }
-    @{ Label = "dictionary Id '7'"; Value = @{ Id = '7' }; Expected = 7 }
-    # Built-in objects such as identity providers and users have zero or negative IDs.
-    @{ Label = '-2'; Value = -2; Expected = -2 }
-    @{ Label = "' -2 '"; Value = ' -2 '; Expected = -2 }
-    @{ Label = 'object Id 0'; Value = [pscustomobject]@{ Id = 0 }; Expected = 0 }
-    @{ Label = "'0'"; Value = '0'; Expected = 0 }
-) {
-    & $script:Call $Value | Should -Be $Expected
-    $script:RequestMock.Requests.Count | Should -Be 0
+# Resolvers with IdScope get the verification cases below instead.
+if (-not $IdScope)
+{
+    It 'passes through ID <Label> without a request' -Skip:([bool]$NoIdPassThrough) -TestCases @(
+        @{ Label = '7'; Value = 7; Expected = 7 }
+        @{ Label = "'7'"; Value = '7'; Expected = 7 }
+        @{ Label = 'object Id 7'; Value = [pscustomobject]@{ Id = 7; Name = 'ignored' }; Expected = 7 }
+        @{ Label = "dictionary Id '7'"; Value = @{ Id = '7' }; Expected = 7 }
+        # Built-in objects such as identity providers and users have zero or negative IDs.
+        @{ Label = '-2'; Value = -2; Expected = -2 }
+        @{ Label = "' -2 '"; Value = ' -2 '; Expected = -2 }
+        @{ Label = 'object Id 0'; Value = [pscustomobject]@{ Id = 0 }; Expected = 0 }
+        @{ Label = "'0'"; Value = '0'; Expected = 0 }
+    ) {
+        & $script:Call $Value | Should -Be $Expected
+        $script:RequestMock.Requests.Count | Should -Be 0
+    }
+}
+else
+{
+    It 'verifies ID <Label> with one scoped request' -TestCases @(
+        @{ Label = '7'; Value = 7; Expected = 7 }
+        @{ Label = "'7'"; Value = '7'; Expected = 7 }
+        @{ Label = 'object Id 7'; Value = [pscustomobject]@{ Id = 7; Name = 'ignored' }; Expected = 7 }
+        @{ Label = "dictionary Id '7'"; Value = @{ Id = '7' }; Expected = 7 }
+        @{ Label = "' -2 '"; Value = ' -2 '; Expected = -2 }
+        @{ Label = "'0'"; Value = '0'; Expected = 0 }
+    ) {
+        $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $($IdScope.Path)" = { [pscustomobject]@{ Id = 1 } } }
+        & $script:Call $Value | Should -Be $Expected
+        @($script:RequestMock.Requests.RelativeUrl) | Should -Be @($IdScope.Path)
+        $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly ($IdScope.Filter -f $Expected)
+    }
+
+    It 'reports an ID outside the scope' {
+        $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $($IdScope.Path)" = { } }
+        $idScopeText = if ($IdScope.ContainsKey('Scope')) { $IdScope.Scope } else { $Scope }
+        $thrown = { & $script:Call 7 } |
+            Should -Throw ([WildcardPattern]::Escape("Unable to find $Noun with Id '7'$idScopeText")) -PassThru
+        $thrown.Exception | Should -BeOfType ([System.Management.Automation.ItemNotFoundException])
+        $script:RequestMock.Requests.Count | Should -Be 1
+    }
 }
 
 It 'rejects a blank value <Label>' -TestCases @(

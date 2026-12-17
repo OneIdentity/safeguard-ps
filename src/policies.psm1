@@ -148,42 +148,19 @@ function Resolve-SafeguardPolicyAssetId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Asset
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Asset.Id -as [int])
-    {
-        $Asset = $Asset.Id
-    }
-
-    if (-not ($Asset -as [int]))
-    {
-        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-        $local:Assets = @()
-        foreach ($local:Field in "Name", "NetworkAddress")
-        {
-            $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET PolicyAssets `
-                                 -Parameters @{ filter = "$local:Field ieq '$(ConvertTo-SafeguardFilterStringLiteral ([string]$Asset))'" } |
-                Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.$local:Field, [string]$Asset, [System.StringComparison]::OrdinalIgnoreCase) })
-            if ($local:Assets.Count -gt 0) { break }
-        }
-        if (-not $local:Assets)
-        {
-            throw "Unable to find policy asset matching '$Asset'"
-        }
-        if ($local:Assets.Count -ne 1)
-        {
-            throw "Found $($local:Assets.Count) policy assets matching '$Asset'"
-        }
-        $local:Assets[0].Id
-    }
-    else
-    {
-        $Asset
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Asset
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Asset -Noun "policy asset"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "PolicyAssets" -Field "Name","NetworkAddress" -Noun "policy asset" -Nouns "policy assets").Id
 }
 function Resolve-SafeguardPolicyAccountId
 {
@@ -198,58 +175,41 @@ function Resolve-SafeguardPolicyAccountId
         [Parameter(Mandatory=$false)]
         [int]$AssetId,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Account
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Account.Id -as [int])
-    {
-        $Account = $Account.Id
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Account
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Account -Noun "policy account"
 
-    if (-not ($Account -as [int]))
+    $local:NameParts = Split-SafeguardQualifiedName $local:Name -Format 'asset\account'
+    $local:Scope = ""
+    if ($AssetId)
     {
-        $local:RelativeUrl = "PolicyAccounts"
-        $local:PreFilter = ""
-        if ($AssetId)
-        {
-            $local:PreFilter = "Asset.Id eq $AssetId and "
-        }
-        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-        $local:NameParts = Split-SafeguardQualifiedName ([string]$Account) -Format 'asset\account'
-        if ($null -ne $local:NameParts.Parent)
-        {
-            $local:ResolvedAssetId = (Resolve-SafeguardPolicyAssetId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:NameParts.Parent)
-            if ($AssetId -and $AssetId -ne $local:ResolvedAssetId)
-            {
-                throw "Qualified account '$Account' does not belong to the specified asset Id $AssetId"
-            }
-            $AssetId = $local:ResolvedAssetId
-            $local:PreFilter = "Asset.Id eq $($local:ResolvedAssetId) and "
-        }
-        $local:Accounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $local:RelativeUrl `
-                               -Parameters @{ filter = "$($local:PreFilter)Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:NameParts.Name)'" } |
-            Where-Object {
-                $null -ne $_ -and $_.Id -and
-                [string]::Equals([string]$_.Name, $local:NameParts.Name, [System.StringComparison]::OrdinalIgnoreCase) -and
-                (-not $AssetId -or $_.Asset.Id -eq $AssetId)
-            })
-        if (-not $local:Accounts)
-        {
-            throw "Unable to find policy account matching '$Account'"
-        }
-        if ($local:Accounts.Count -ne 1)
-        {
-            throw "Found $($local:Accounts.Count) policy accounts matching '$Account'"
-        }
-        $local:Accounts[0].Id
+        $local:Scope = " on policy asset (Id=$AssetId)"
     }
-    else
+    if ($null -ne $local:NameParts.Parent)
     {
-        $Account
+        $local:ResolvedAssetId = (Resolve-SafeguardPolicyAssetId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:NameParts.Parent)
+        if ($AssetId -and $AssetId -ne $local:ResolvedAssetId)
+        {
+            throw "Qualified account '$($local:Name)' does not belong to the specified asset Id $AssetId"
+        }
+        $AssetId = $local:ResolvedAssetId
+        $local:Scope = " on policy asset '$($local:NameParts.Parent)'"
     }
+    $AccountScope = @{}
+    if ($AssetId)
+    {
+        $AccountScope = @{ Prefilter = "Asset.Id eq $AssetId"; Require = @{ "Asset.Id" = $AssetId } }
+    }
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:NameParts.Name `
+        -RelativeUrl "PolicyAccounts" -Field "Name" -Noun "policy account" -Nouns "policy accounts" -Scope $local:Scope @AccountScope).Id
 }
 function Resolve-SafeguardAccessPolicyId
 {
@@ -264,6 +224,7 @@ function Resolve-SafeguardAccessPolicyId
         [Parameter(Mandatory=$false)]
         [int]$EntitlementId,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$AccessPolicy,
         [Parameter(Mandatory=$false)]
         [switch]$RequireExactName
@@ -272,76 +233,26 @@ function Resolve-SafeguardAccessPolicyId
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($AccessPolicy.Id -as [int])
-    {
-        $AccessPolicy = $AccessPolicy.Id
-    }
+    # Every lookup is exact, so -RequireExactName is accepted for callers but has no additional effect.
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $AccessPolicy
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $AccessPolicy -Noun "access policy"
 
-    if (-not ($AccessPolicy -as [int]) -and $RequireExactName)
+    $PolicyScope = @{}
+    if ($PSBoundParameters.ContainsKey("EntitlementId"))
     {
-        # Writes must not fall back to a broad search that could select a different policy.
-        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-        $local:Name = [string]$AccessPolicy
-        $local:PreFilter = ""
-        $local:Within = ""
-        if ($PSBoundParameters.ContainsKey("EntitlementId"))
-        {
-            $local:PreFilter = "RoleId eq $EntitlementId and "
-            $local:Within = " in entitlement Id $EntitlementId"
-        }
-        $local:AccessPolicies = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET AccessPolicies `
-                                      -Parameters @{ filter = "$($local:PreFilter)Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name,RoleId,RoleName" } |
-            Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) -and
-                (-not $PSBoundParameters.ContainsKey("EntitlementId") -or $_.RoleId -eq $EntitlementId) })
-        if ($local:AccessPolicies.Count -eq 0)
-        {
-            throw "Unable to find access policy named '$($local:Name)'$($local:Within)"
-        }
-        if ($local:AccessPolicies.Count -gt 1)
-        {
-            $local:Where = ($local:AccessPolicies | ForEach-Object { "Id $($_.Id) in entitlement '$($_.RoleName)' (Id $($_.RoleId))" }) -join "; "
-            throw "Access policy name '$($local:Name)' is ambiguous: $($local:Where). Specify the entitlement or the policy Id"
-        }
-        $local:AccessPolicies[0].Id
+        $PolicyScope = @{ Prefilter = "RoleId eq $EntitlementId"; Require = @{ RoleId = $EntitlementId }; Scope = " in entitlement Id $EntitlementId" }
     }
-    elseif (-not ($AccessPolicy -as [int]))
+    $local:AccessPolicies = (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "AccessPolicies" -Field "Name" -Fields "Id","Name","RoleId","RoleName" -Noun "access policy" -Nouns "access policies" `
+        -AllMatches @PolicyScope)
+    if ($local:AccessPolicies.Count -gt 1)
     {
-        $local:Filter = "Name ieq '$AccessPolicy'"
-        if ($PSBoundParameters.ContainsKey("EntitlementId"))
-        {
-            $local:Filter = "RoleId eq $EntitlementId and $($local:Filter)"
-        }
-        try
-        {
-            $local:AccessPolicies = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET AccessPolicies `
-                                 -Parameters @{ filter = $local:Filter })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Params = @{ q = $AccessPolicy }
-            if ($PSBoundParameters.ContainsKey("EntitlementId"))
-            {
-                $local:Params["filter"] = "RoleId eq $EntitlementId"
-            }
-            $local:AccessPolicies = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET AccessPolicies `
-                                 -Parameters $local:Params)
-        }
-        if (-not $local:AccessPolicies)
-        {
-            throw "Unable to find access policy matching '$AccessPolicy'"
-        }
-        if ($local:AccessPolicies.Count -ne 1)
-        {
-            throw "Found $($local:AccessPolicies.Count) access policies matching '$AccessPolicy'"
-        }
-        $local:AccessPolicies[0].Id
+        $local:Where = ($local:AccessPolicies | ForEach-Object { "Id $($_.Id) in entitlement '$($_.RoleName)' (Id $($_.RoleId))" }) -join "; "
+        throw "Access policy name '$($local:Name)' is ambiguous: $($local:Where). Specify the entitlement or the policy Id"
     }
-    else
-    {
-        $AccessPolicy
-    }
+    $local:AccessPolicies[0].Id
 }
 function Get-SafeguardAssignmentAccessPolicy
 {
@@ -3232,6 +3143,7 @@ function Resolve-SafeguardExactEntitlementId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Entitlement
     )
 
@@ -3239,40 +3151,11 @@ function Resolve-SafeguardExactEntitlementId
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
     Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-    if ($null -ne $Entitlement.Id -and ($Entitlement.Id -as [int]))
-    {
-        $Entitlement = $Entitlement.Id
-    }
-
-    if ($Entitlement -as [int])
-    {
-        try
-        {
-            $local:Role = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Roles/$([int]$Entitlement)" `
-                               -Parameters @{ fields = "Id,Name" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            throw "Unable to find entitlement with Id $Entitlement"
-        }
-        return [int]$local:Role.Id
-    }
-
-    $local:Name = [string]$Entitlement
-    $local:Roles = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Roles `
-                         -Parameters @{ filter = "Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name" }) |
-        Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) }
-    $local:Roles = @($local:Roles)
-    if ($local:Roles.Count -eq 0)
-    {
-        throw "Unable to find entitlement named '$($local:Name)'"
-    }
-    if ($local:Roles.Count -gt 1)
-    {
-        throw "Found $($local:Roles.Count) entitlements named '$($local:Name)'; specify the entitlement by Id"
-    }
-    [int]$local:Roles[0].Id
+    $local:Id = ConvertTo-ResolverId $Entitlement
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Entitlement -Noun "entitlement"
+    [int](Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "Roles" -Field "Name" -Fields "Id" -Noun "entitlement" -Nouns "entitlements").Id
 }
 
 function Resolve-SafeguardAccessPolicyCopySourceId
@@ -3287,49 +3170,36 @@ function Resolve-SafeguardAccessPolicyCopySourceId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$AccessPolicy
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($null -eq $AccessPolicy -or ($AccessPolicy -is [string] -and [string]::IsNullOrWhiteSpace($AccessPolicy)))
-    {
-        throw "Access policy to copy cannot be null or empty"
-    }
-    if ($null -ne $AccessPolicy.Id -and ($AccessPolicy.Id -as [int]))
-    {
-        return [int]$AccessPolicy.Id
-    }
-    if ($AccessPolicy -as [int])
-    {
-        return [int]$AccessPolicy
-    }
-
-    $local:Name = [string]$AccessPolicy
-    $local:PreFilter = ""
-    $local:Within = ""
     Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $AccessPolicy
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $AccessPolicy -Noun "access policy"
+
     $local:NameParts = Split-SafeguardQualifiedName $local:Name -Format 'entitlement\policy'
+    $PolicyScope = @{}
     if ($null -ne $local:NameParts.Parent)
     {
         $local:EntitlementId = (Resolve-SafeguardExactEntitlementId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:NameParts.Parent)
-        $local:PreFilter = "RoleId eq $($local:EntitlementId) and "
-        $local:Within = " in entitlement '$($local:NameParts.Parent)'"
-        $local:Name = $local:NameParts.Name
+        $PolicyScope = @{
+            Prefilter = "RoleId eq $($local:EntitlementId)"
+            Require = @{ RoleId = $local:EntitlementId }
+            Scope = " in entitlement '$($local:NameParts.Parent)'"
+        }
     }
-    $local:Found = @(@(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET AccessPolicies `
-                             -Parameters @{ filter = "$($local:PreFilter)Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name,RoleId,RoleName" }) |
-        Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) -and
-            ($null -eq $local:NameParts.Parent -or $_.RoleId -eq $local:EntitlementId) })
-    if ($local:Found.Count -eq 0)
-    {
-        throw "Unable to find access policy named '$($local:Name)'$($local:Within)"
-    }
+    $local:Found = (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:NameParts.Name `
+        -RelativeUrl "AccessPolicies" -Field "Name" -Fields "Id","Name","RoleId","RoleName" -Noun "access policy" -Nouns "access policies" `
+        -AllMatches @PolicyScope)
     if ($local:Found.Count -gt 1)
     {
         $local:Where = ($local:Found | ForEach-Object { "Id $($_.Id) in entitlement '$($_.RoleName)' (Id $($_.RoleId))" }) -join "; "
-        throw "Access policy name '$($local:Name)' is ambiguous: $($local:Where). Specify it as 'entitlement\policy' or by Id"
+        throw "Access policy name '$($local:NameParts.Name)' is ambiguous: $($local:Where). Specify it as 'entitlement\policy' or by Id"
     }
     [int]$local:Found[0].Id
 }

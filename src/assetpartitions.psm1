@@ -11,6 +11,7 @@ function Resolve-SafeguardAssetPartitionId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$AssetPartition,
         [Parameter(Mandatory=$false)]
         [switch]$RequireExactName
@@ -19,57 +20,13 @@ function Resolve-SafeguardAssetPartitionId
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($AssetPartition.Id -as [int])
-    {
-        $AssetPartition = $AssetPartition.Id
-    }
-
-    if (-not ($AssetPartition -as [int]) -and $RequireExactName)
-    {
-        # Writes must not fall back to a broad search that could select a different partition.
-        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-        $local:Name = [string]$AssetPartition
-        $local:Partitions = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET AssetPartitions `
-                                 -Parameters @{ filter = "Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name" } |
-            Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) })
-        if ($local:Partitions.Count -eq 0)
-        {
-            throw "Unable to find asset partition named '$($local:Name)'"
-        }
-        if ($local:Partitions.Count -gt 1)
-        {
-            throw "Found $($local:Partitions.Count) asset partitions named '$($local:Name)'; specify the asset partition by Id"
-        }
-        $local:Partitions[0].Id
-    }
-    elseif (-not ($AssetPartition -as [int]))
-    {
-        try
-        {
-            $local:Partitions = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET AssetPartitions `
-                                 -Parameters @{ filter = "Name ieq '$AssetPartition'"; fields = "Id" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Partitions = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET AssetPartitions `
-                                     -Parameters @{ q = $AssetPartition; fields = "Id" })
-        }
-        if (-not $local:Partitions)
-        {
-            throw "Unable to find asset partition matching '$AssetPartition'"
-        }
-        if ($local:Partitions.Count -ne 1)
-        {
-            throw "Found $($local:Partitions.Count) asset partitions matching '$AssetPartition'"
-        }
-        $local:Partitions[0].Id
-    }
-    else
-    {
-        $AssetPartition
-    }
+    # Every lookup is exact, so -RequireExactName is accepted for callers but has no additional effect.
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $AssetPartition
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $AssetPartition -Noun "asset partition"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "AssetPartitions" -Field "Name" -Fields "Id" -Noun "asset partition" -Nouns "asset partitions").Id
 }
 function Resolve-AssetPartitionIdFromSafeguardSession
 {

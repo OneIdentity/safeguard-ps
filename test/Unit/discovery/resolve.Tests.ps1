@@ -15,7 +15,8 @@ Describe '<Resolver> contract' -ForEach @(
        Fields = @('Name'); Noun = 'account discovery schedule'; Nouns = 'account discovery schedules' }
     @{ Module = 'discovery'; Resolver = 'Resolve-SafeguardAccountDiscoveryScheduleId'; Path = 'AssetPartitions/3/AccountDiscoverySchedules'
        Fields = @('Name'); Noun = 'account discovery schedule'; Nouns = 'account discovery schedules'
-       Arguments = @{ AssetPartitionId = 3 }; Scope = ' in asset partition (Id=3)' }
+       Arguments = @{ AssetPartitionId = 3 }; Scope = ' in asset partition (Id=3)'
+       IdScope = @{ Path = 'AssetPartitions/3/AccountDiscoverySchedules'; Filter = 'Id eq {0}' } }
 ) {
     . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
 }

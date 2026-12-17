@@ -1,4 +1,4 @@
-﻿<# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
+<# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
 ########################################################################################
 # ASSETS
 ########################################################################################
@@ -15,61 +15,19 @@ function Resolve-SafeguardDeletedAssetId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Asset
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Asset.Id -as [int])
-    {
-        $Asset = $Asset.Id
-    }
-
-    $local:RelPath = "Deleted/Assets"
-    $local:ErrMsgSuffix = " in deleted assets"
-    $local:Assets = $null
-
-    if (-not ($Asset -as [int]))
-    {
-        try
-        {
-            $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ filter = "Name ieq '$Asset'"; fields = "Id" })
-            if (-not $local:Assets)
-            {
-                $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                     -Parameters @{ filter = "NetworkAddress ieq '$Asset'"; fields = "Id" })
-            }
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ q = $Asset; fields = "Id" })
-        }
-        if (-not $local:Assets)
-        {
-            throw "Unable to find asset matching '$Asset'$($local:ErrMsgSuffix)"
-        }
-        if ($local:Assets.Count -ne 1)
-        {
-            throw "Found $($local:Assets.Count) assets matching '$Asset'$($local:ErrMsgSuffix)"
-        }
-        $local:Assets[0].Id
-    }
-    else
-    {
-        # Make sure it actually exists
-        $local:Assets = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-            -Parameters @{ filter = "Id eq $Asset"; fields = "Id" })
-        if (-not $local:Assets)
-        {
-            throw "Unable to find asset matching '$Asset'$($local:ErrMsgSuffix)"
-        }
-        $Asset
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Asset
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Asset -Noun "deleted asset"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "Deleted/Assets" -Field "Name","NetworkAddress" -Fields "Id" -Noun "deleted asset" -Nouns "deleted assets").Id
 }
 
 <#
@@ -274,56 +232,19 @@ function Resolve-SafeguardDeletedAssetAccountId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$AssetAccount
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($AssetAccount.Id -as [int])
-    {
-        $AssetAccount = $AssetAccount.Id
-    }
-
-    $local:RelPath = "Deleted/AssetAccounts"
-    $local:ErrMsgSuffix = " in deleted asset accounts"
-    $local:AssetAccounts = $null
-
-    if (-not ($AssetAccount -as [int]))
-    {
-        try
-        {
-            $local:AssetAccounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                -Parameters @{ filter = "Name ieq '$AssetAccount'"; fields = "Id" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:AssetAccounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ q = $AssetAccount; fields = "Id" })
-        }
-        if (-not $local:AssetAccounts)
-        {
-            throw "Unable to find asset account matching '$AssetAccount'$($local:ErrMsgSuffix)"
-        }
-        if ($local:AssetAccounts.Count -ne 1)
-        {
-            throw "Found $($local:AssetAccounts.Count) asset accounts matching '$AssetAccount'$($local:ErrMsgSuffix)"
-        }
-        $local:AssetAccounts[0].Id
-    }
-    else
-    {
-        # Make sure it actually exists
-        $local:AssetAccounts = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-            -Parameters @{ filter = "Id eq $AssetAccount"; fields = "Id" })
-        if (-not $local:AssetAccounts)
-        {
-            throw "Unable to find asset account matching '$AssetAccount'$($local:ErrMsgSuffix)"
-        }
-        $AssetAccount
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $AssetAccount
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $AssetAccount -Noun "deleted asset account"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "Deleted/AssetAccounts" -Field "Name" -Fields "Id" -Noun "deleted asset account" -Nouns "deleted asset accounts").Id
 }
 
 <#
@@ -528,56 +449,19 @@ function Resolve-SafeguardDeletedUserId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$User
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($User.Id -as [int])
-    {
-        $User = $User.Id
-    }
-
-    $local:RelPath = "Deleted/Users"
-    $local:ErrMsgSuffix = " in deleted users"
-    $local:Users = $null
-
-    if (-not ($User -as [int]))
-    {
-        try
-        {
-            $local:Users = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ filter = "Name ieq '$User' or DisplayName ieq '$User'"; fields = "Id" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Users = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ q = $User; fields = "Id" })
-        }
-        if (-not $local:Users)
-        {
-            throw "Unable to find user matching '$User'$($local:ErrMsgSuffix)"
-        }
-        if ($local:Users.Count -ne 1)
-        {
-            throw "Found $($local:Users.Count) users matching '$User'$($local:ErrMsgSuffix)"
-        }
-        $local:Users[0].Id
-    }
-    else
-    {
-        # Make sure it actually exists
-        $local:Users = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-            -Parameters @{ filter = "Id eq $User"; fields = "Id" })
-        if (-not $local:Users)
-        {
-            throw "Unable to find user matching '$User'$($local:ErrMsgSuffix)"
-        }
-        $User
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $User
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $User -Noun "deleted user"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "Deleted/Users" -Field "Name","DisplayName" -Fields "Id" -Noun "deleted user" -Nouns "deleted users").Id
 }
 
 <#

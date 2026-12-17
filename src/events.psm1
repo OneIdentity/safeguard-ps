@@ -28,26 +28,30 @@ function Resolve-Event
         catch {}
         if (-not $local:FoundEvent)
         {
+            # Search text is matched literally, not as a regular expression.
+            $local:Pattern = [regex]::Escape([string]$EventObj)
             $local:Events = @((Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Events `
-                                  -Parameters @{ fields = "Name,Category,Description" }) | Where-Object { $_.Name -match "$EventObj" })
+                                  -Parameters @{ fields = "Name,Category,Description" }) | Where-Object { $_.Name -match $local:Pattern })
             if (($local:Events).Count -eq 0)
             {
                 $local:Events = @((Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Events `
-                                      -Parameters @{ fields = "Name,Category,Description" }) | Where-Object { $_.Category -match "$EventObj" })
+                                      -Parameters @{ fields = "Name,Category,Description" }) | Where-Object { $_.Category -match $local:Pattern })
             }
             if (($local:Events).Count -eq 0)
             {
+                Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+                $local:Escaped = ConvertTo-SafeguardFilterStringLiteral ([string]$EventObj)
                 try
                 {
                     $local:Events = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Events `
-                                        -Parameters @{ filter = "Description icontains '$EventObj'"; fields = "Name,Category,Description" })
+                                        -Parameters @{ filter = "Description icontains '$($local:Escaped)'"; fields = "Name,Category,Description" })
                 }
                 catch
                 {
                     Write-Verbose $_
                     Write-Verbose "Caught exception with icontains filter, trying with contains filter"
                     $local:Events = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Events `
-                                        -Parameters @{ filter = "Description contains '$EventObj'"; fields = "Name,Category,Description" })
+                                        -Parameters @{ filter = "Description contains '$($local:Escaped)'"; fields = "Name,Category,Description" })
                 }
             }
 

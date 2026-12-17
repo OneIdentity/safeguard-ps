@@ -31,12 +31,23 @@ function Resolve-MemberAppliance
     }
     catch
     {
-        $local:Members = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Cluster/Members" `
-                              -Parameters @{ filter = "(Id ieq '$Member') or (Name ieq '$Member') or (Ipv4Address eq '$Member') or (Ipv6Address ieq '$Member')";
-                                             fields = "Id,IsLeader,Name,Ipv4Address,Ipv6Address,SslCertificateThumbprint,EnrolledSince$($local:GetHealth)" })
-        if (-not $local:Members)
+        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+        $local:Escaped = ConvertTo-SafeguardFilterStringLiteral $Member
+        $local:Members = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Cluster/Members" `
+                              -Parameters @{ filter = "(Id ieq '$($local:Escaped)') or (Name ieq '$($local:Escaped)') or (Ipv4Address eq '$($local:Escaped)') or (Ipv6Address ieq '$($local:Escaped)')";
+                                             fields = "Id,IsLeader,Name,Ipv4Address,Ipv6Address,SslCertificateThumbprint,EnrolledSince$($local:GetHealth)" } |
+            Where-Object {
+                $local:Candidate = $_
+                $null -ne $local:Candidate -and @("Id", "Name", "Ipv4Address", "Ipv6Address" | Where-Object {
+                    [string]::Equals([string]$local:Candidate.$_, $Member, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+            })
+        if ($local:Members.Count -eq 0)
         {
-            throw "Unable to find cluster member matching '$Member'"
+            throw (New-Object System.Management.Automation.ItemNotFoundException "Unable to find cluster member matching '$Member'")
+        }
+        if ($local:Members.Count -gt 1)
+        {
+            throw "Found $($local:Members.Count) cluster members matching '$Member'; specify the cluster member by Id"
         }
         $local:Members[0]
     }

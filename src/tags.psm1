@@ -1,4 +1,4 @@
-﻿<# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
+<# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
 
 <#
 #------------------------------------------------------------------------------#
@@ -70,15 +70,16 @@ function Resolve-SafeguardTagId {
         [Parameter(Mandatory=$false)]
         [ref]$AssetPartitionId = $null,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Tag
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Tag.Id -as [int]) {
-        $Tag = $Tag.Id
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Tag
+    if ($null -eq $local:Id) { $local:Name = Assert-ResolverName $Tag -Noun "tag" }
 
     Import-Module -Name "$PSScriptRoot\assetpartitions.psm1" -Scope Local
     $AssetPartitionId.Value = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
@@ -87,34 +88,32 @@ function Resolve-SafeguardTagId {
     if ($AssetPartitionId.Value)
     {
         $local:RelPath = "AssetPartitions/$($AssetPartitionId.Value)/Tags"
+        $TagScope = @{ Scope = " in asset partition (Id=$($AssetPartitionId.Value))" }
     }
     else
     {
         $local:RelPath = "AssetPartitions/Tags"
+        $TagScope = @{ Hint = "specify the tag by Id or specify an asset partition" }
     }
 
-    if (-not ($Tag -as [int])) {
-        # get tag based on name
-        $local:EscapedTagName = $Tag -replace "'", "\'"
-        $local:Tags = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" -Parameters @{ filter = "Name ieq '$($local:EscapedTagName)'"; fields = "Id,AssetPartitionId" })
-    } else {
-        # Tag ID was supplied as param, not tag name
-        # Confirm that the tag with this ID actually exists.
-        $local:Tags = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)/$($Tag)" -Parameters @{ fields = "Id,AssetPartitionId" })
-    }
-
-    if (-not $local:Tags)
+    if ($null -eq $local:Id)
     {
-        throw "Unable to find tag '$($Tag)'."
+        $local:Found = (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+            -RelativeUrl $local:RelPath -Field "Name" -Fields "Id","AssetPartitionId" -Noun "tag" -Nouns "tags" @TagScope)
     }
-
-    if ($local:Tags.Count -ne 1)
+    else
     {
-        throw "Found $($local:Tags.Count) tags matching '$($Tag)'. Specify an Asset Partition to get a unique tag."
+        # The tag is read to report its asset partition to the caller.
+        $local:Found = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)/$($local:Id)" `
+                            -Parameters @{ fields = "Id,AssetPartitionId" })
+        if (-not $local:Found)
+        {
+            throw (New-Object System.Management.Automation.ItemNotFoundException "Unable to find tag with Id '$($local:Id)'")
+        }
     }
 
-    $AssetPartitionId.Value = $local:Tags[0].AssetPartitionId
-    $local:Tags[0].Id
+    $AssetPartitionId.Value = $local:Found.AssetPartitionId
+    $local:Found.Id
 }
 
 

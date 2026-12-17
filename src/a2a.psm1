@@ -11,50 +11,19 @@ function Resolve-SafeguardA2aId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$A2a
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($A2a.Id -as [int])
-    {
-        $A2a = $A2a.Id
-    }
-
-    if (-not ($A2a -as [int]))
-    {
-        try
-        {
-            $local:A2as = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET A2ARegistrations `
-                                -Parameters @{ filter = "AppName ieq '$A2a'" })
-            if (-not $local:A2as)
-            {
-                $local:A2as = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET A2ARegistrations `
-                                    -Parameters @{ filter = "CertificateUser ieq '$A2a'" })
-            }
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:A2as = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET A2ARegistrations `
-                                -Parameters @{ q = $A2as })
-        }
-        if (-not $local:A2as)
-        {
-            throw "Unable to find A2A registration matching '$A2a'"
-        }
-        if ($local:A2as.Count -ne 1)
-        {
-            throw "Found $($local:A2as.Count) A2A registration matching '$A2a'"
-        }
-        $local:A2as[0].Id
-    }
-    else
-    {
-        $A2a
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $A2a
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $A2a -Noun "A2A registration"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "A2ARegistrations" -Field "AppName","CertificateUser" -Noun "A2A registration" -Nouns "A2A registrations").Id
 }
 
 function Resolve-SafeguardA2aAccountId
@@ -70,6 +39,7 @@ function Resolve-SafeguardA2aAccountId
         [Parameter(Mandatory=$true,Position=0)]
         [int]$A2aId,
         [Parameter(Mandatory=$true,Position=1)]
+        [AllowEmptyString()]
         [object]$Account,
         [Parameter(Mandatory=$false)]
         [object]$Asset
@@ -78,44 +48,22 @@ function Resolve-SafeguardA2aAccountId
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Account.Id -as [int])
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Account
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Account -Noun "A2A account"
+    $ScopeArguments = @{}
+    if ($PSBoundParameters.ContainsKey("Asset") -and $Asset)
     {
-        $Account = $Account.Id
+        $ScopeArguments = @{
+            Prefilter = "AssetName ieq '$(ConvertTo-SafeguardFilterStringLiteral ([string]$Asset))'"
+            Scope = " on asset '$Asset'"
+        }
     }
-
-    if (-not ($Account -as [int]))
-    {
-        $local:Filter = "AccountName ieq '$Account'"
-        if ($PSBoundParameters.ContainsKey("Asset") -and $Asset)
-        {
-            $local:Filter += "and AssetName ieq '$Asset'"
-        }
-        try
-        {
-            $local:Accounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
-                                    Core GET "A2ARegistrations/$A2aId/RetrievableAccounts" -Parameters @{ filter = $local:Filter })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Accounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
-                                    Core GET "A2ARegistrations/$A2aId/RetrievableAccounts" -Parameters @{ q = $Account })
-        }
-        if (-not $local:Accounts)
-        {
-            throw "Unable to find a2a account matching '$Account'"
-        }
-        if ($local:Accounts.Count -ne 1)
-        {
-            throw "Found $($local:Accounts.Count) a2a accounts matching '$Account'"
-        }
-        $local:Accounts[0].AccountId
-    }
-    else
-    {
-        $Account
-    }
+    $local:Match = (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "A2ARegistrations/$A2aId/RetrievableAccounts" -Field "AccountName" -IdProperty "AccountId" -Verb "named" `
+        -Noun "A2A account" -Nouns "A2A accounts" @ScopeArguments)
+    $local:Match.AccountId
 }
 
 <#
@@ -895,7 +843,7 @@ function Add-SafeguardA2aCredentialRetrieval
             Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
             if ($Asset)
             {
-                $local:Body.AssetId = (Resolve-SafeguardAssetId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $Asset)
+                $local:Body.AssetId = (Resolve-SafeguardAssetOrDirectoryId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $Asset)
                 $local:Body.AccountId = (Resolve-SafeguardAccountIdWithAssetId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
                     $local:Body.AssetId $Account)
             }

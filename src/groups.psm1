@@ -14,6 +14,7 @@ function Resolve-SafeguardGroupId
         [ValidateSet("User", "Asset", "Account", IgnoreCase=$true)]
         [string]$GroupType,
         [Parameter(Mandatory=$true,Position=1)]
+        [AllowEmptyString()]
         [object]$Group,
         [Parameter(Mandatory=$false)]
         [switch]$RequireExactName
@@ -30,49 +31,14 @@ function Resolve-SafeguardGroupId
         "account" { $GroupType = "Account"; break }
     }
 
-    $local:RelativeUrl = "$($GroupType)Groups"
-
-    if ($Group.Id -as [int])
-    {
-        $Group = $Group.Id
-    }
-
-    if (-not ($Group -as [int]) -and $RequireExactName)
-    {
-        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-        $local:Name = [string]$Group
-        $local:Groups = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $local:RelativeUrl `
-                              -Parameters @{ filter = "Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name" } |
-            Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) })
-        if ($local:Groups.Count -eq 0)
-        {
-            throw "Unable to find $($GroupType.ToLower()) group named '$($local:Name)'"
-        }
-        if ($local:Groups.Count -gt 1)
-        {
-            throw "Found $($local:Groups.Count) $($GroupType.ToLower()) groups named '$($local:Name)'; specify the group by Id"
-        }
-        $local:Groups[0].Id
-    }
-    elseif (-not ($Group -as [int]))
-    {
-        $local:EscapedName = $Group -replace "'", "\'"
-        $local:Groups = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $local:RelativeUrl `
-                                                -Parameters @{ filter = "Name ieq '$($local:EscapedName)'" })
-        if (-not $local:Groups)
-        {
-            throw "Unable to find $($GroupType.ToLower()) group matching '$Group'"
-        }
-        if ($local:Groups.Count -ne 1)
-        {
-            throw "Found $($local:Groups.Count) $($GroupType.ToLower()) groups matching '$Group'"
-        }
-        $local:Groups[0].Id
-    }
-    else
-    {
-        $Group
-    }
+    # Every lookup is exact, so -RequireExactName is accepted for callers but has no additional effect.
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Noun = "$($GroupType.ToLower()) group"
+    $local:Id = ConvertTo-ResolverId $Group
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Group -Noun $local:Noun
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "$($GroupType)Groups" -Field "Name" -Fields "Id" -Noun $local:Noun -Nouns "$($local:Noun)s" -SpecifyNoun "group").Id
 }
 function Resolve-SafeguardUserGroupAuthenticationProviderId
 {
@@ -85,56 +51,38 @@ function Resolve-SafeguardUserGroupAuthenticationProviderId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Provider
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
-    Import-Module -Name "$PSScriptRoot\users.psm1" -Scope Local
 
-    if ($null -eq $Provider -or "$Provider" -eq "")
-    {
-        throw "An authentication provider ID, name, or object must be specified"
-    }
-    if ($Provider.Id -as [int])
-    {
-        $Provider = $Provider.Id
-    }
-
-    if ($Provider -as [int])
-    {
-        try
-        {
-            $local:Found = (Get-SafeguardAuthenticationProvider -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $Provider)
-        }
-        catch
-        {
-            Write-Verbose $_
-            $local:Found = $null
-        }
-        if (-not $local:Found)
-        {
-            throw "Unable to find authentication provider with ID '$Provider'"
-        }
-        return $local:Found.Id
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Provider
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Provider -Noun "authentication provider"
 
     # Name lookup may fall back to a broad search, so only accept an exact (case-insensitive) name match.
-    $local:Candidates = @(Get-SafeguardAuthenticationProvider -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure "$Provider")
-    $local:ExactMatches = @($local:Candidates | Where-Object { $_.Name -ieq "$Provider" })
+    Import-Module -Name "$PSScriptRoot\users.psm1" -Scope Local
+    $local:Candidates = @(Get-SafeguardAuthenticationProvider -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $local:Name |
+        Where-Object { $null -ne $_ })
+    $local:ExactMatches = @($local:Candidates | Where-Object {
+        [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) })
     if ($local:ExactMatches.Count -eq 1)
     {
         return $local:ExactMatches[0].Id
     }
     if ($local:ExactMatches.Count -gt 1)
     {
-        throw "Found $($local:ExactMatches.Count) authentication providers named '$Provider', specify the provider ID instead"
+        throw "Found $($local:ExactMatches.Count) authentication providers named '$($local:Name)'; specify the authentication provider by Id"
     }
+    $local:Message = "Unable to find authentication provider named '$($local:Name)'"
     if ($local:Candidates.Count -gt 0)
     {
-        throw "Unable to find authentication provider named '$Provider', similar providers: $(($local:Candidates | ForEach-Object { "$($_.Name) ($($_.Id))" }) -join ', ')"
+        $local:Message += ", similar providers: $(($local:Candidates | ForEach-Object { "$($_.Name) ($($_.Id))" }) -join ', ')"
     }
-    throw "Unable to find authentication provider named '$Provider'"
+    throw (New-Object System.Management.Automation.ItemNotFoundException $local:Message)
 }
 function Get-SafeguardGroup
 {

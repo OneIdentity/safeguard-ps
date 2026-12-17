@@ -23,10 +23,12 @@ BeforeDiscovery {
                    Invoke = [scriptblock]::Create("param(`$Value) Resolve-SafeguardSshKeyProfileItemId -ItemType $($item.ItemType) `$Value") }
         $base + @{ Resolver = "Resolve-SafeguardSshKeyProfileItemId -ItemType $($item.ItemType) -AssetPartitionId 3"; Path = "AssetPartitions/3/$($item.Collection)"
                    Scope = ' in asset partition (Id=3)'
+                   IdScope = @{ Path = "AssetPartitions/3/$($item.Collection)"; Filter = 'Id eq {0} and AssetPartitionId eq 3' }
                    Invoke = [scriptblock]::Create("param(`$Value) Resolve-SafeguardSshKeyProfileItemId -ItemType $($item.ItemType) -AssetPartitionId 3 `$Value") }
         $base + @{ Resolver = $item.Wrapper; Path = "AssetPartitions/$($item.Collection)" }
         $base + @{ Resolver = "$($item.Wrapper) -AssetPartitionId 3"; Path = "AssetPartitions/3/$($item.Collection)"
                    Scope = ' in asset partition (Id=3)'
+                   IdScope = @{ Path = "AssetPartitions/3/$($item.Collection)"; Filter = 'Id eq {0} and AssetPartitionId eq 3' }
                    Invoke = [scriptblock]::Create("param(`$Value) $($item.Wrapper) -AssetPartitionId 3 `$Value") }
     }
 }

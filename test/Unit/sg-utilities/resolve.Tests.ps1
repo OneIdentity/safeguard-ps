@@ -115,6 +115,20 @@ Describe 'Shared resolvers' {
             { & $Invoke } | Should -Throw 'Found 2 accounts named*'
             $script:RequestMock.Requests.Count | Should -Be 1
         }
+
+        It '<Resolver> does not accept an ID outside the session partition through the directory fallback' -TestCases @(
+            @{ Resolver = 'Resolve-SafeguardAssetOrDirectoryId'; Path = 'AssetPartitions/5/Assets'; Noun = 'asset'
+               Invoke = { Resolve-SafeguardAssetOrDirectoryId 9 } }
+            @{ Resolver = 'Resolve-SafeguardAccountIdWithoutAssetId'; Path = 'AssetPartitions/5/Accounts'; Noun = 'account'
+               Invoke = { Resolve-SafeguardAccountIdWithoutAssetId 9 } }
+            @{ Resolver = 'Resolve-SafeguardAccountIdWithAssetId'; Path = 'AssetPartitions/5/Accounts'; Noun = 'account'
+               Invoke = { Resolve-SafeguardAccountIdWithAssetId 4 9 } }
+        ) {
+            Set-SgPsUnitSession @{ Appliance = '192.0.2.10'; AccessToken = 'unit-test-token'; AssetPartitionId = 5 }
+            $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $Path" = { } }
+            { & $Invoke } | Should -Throw "Unable to find $Noun with Id '9' in asset partition (Id=5)"
+            @($script:RequestMock.Requests.RelativeUrl) | Should -Be @($Path)
+        }
     }
     Context 'Resolve-DomainNameFromIdentityProvider' {
         BeforeEach {

@@ -50,6 +50,7 @@ Describe '<Resolver> contract' -ForEach @(
        Noun = 'asset'; Nouns = 'assets' }
     @{ Module = 'assets'; Resolver = 'Resolve-SafeguardAssetId -AssetPartitionId 3'; Path = 'AssetPartitions/3/Assets'; Fields = @('Name', 'NetworkAddress')
        Noun = 'asset'; Nouns = 'assets'; Scope = ' in asset partition (Id=3)'
+       IdScope = @{ Path = 'AssetPartitions/3/Assets'; Filter = 'Id eq {0} and AssetPartitionId eq 3' }
        Invoke = { param($Value) Resolve-SafeguardAssetId $Value -AssetPartitionId 3 } }
     @{ Module = 'assets'; Resolver = 'Resolve-SafeguardAsset'; Path = 'Assets'; Fields = @('Name', 'NetworkAddress')
        Noun = 'asset'; Nouns = 'assets'; NoIdPassThrough = $true
@@ -59,10 +60,12 @@ Describe '<Resolver> contract' -ForEach @(
     @{ Module = 'assets'; Resolver = 'Resolve-SafeguardAssetAccountId -AssetId 4'; Path = 'Assets/4/Accounts'; Fields = @('Name')
        Noun = 'account'; Nouns = 'accounts'; Scope = ' on asset (Id=4)'; Arguments = @{ AssetId = 4 } }
     @{ Module = 'assets'; Resolver = 'Resolve-SafeguardAssetAccountId -AssetPartitionId 3'; Path = 'AssetPartitions/3/Accounts'; Fields = @('Name')
-       Noun = 'account'; Nouns = 'accounts'; Scope = ' in asset partition (Id=3)'; Arguments = @{ AssetPartitionId = 3 } }
+       Noun = 'account'; Nouns = 'accounts'; Scope = ' in asset partition (Id=3)'; Arguments = @{ AssetPartitionId = 3 }
+       IdScope = @{ Path = 'AssetPartitions/3/Accounts'; Filter = 'Id eq {0}' } }
     @{ Module = 'assets'; Resolver = 'Resolve-SafeguardAssetAccountId -AssetId 4 -AssetPartitionId 3'; Path = 'Assets/4/Accounts'; Fields = @('Name')
        Noun = 'account'; Nouns = 'accounts'; Scope = ' on asset (Id=4) in asset partition (Id=3)'
-       Arguments = @{ AssetId = 4; AssetPartitionId = 3 } }
+       Arguments = @{ AssetId = 4; AssetPartitionId = 3 }
+       IdScope = @{ Path = 'AssetPartitions/3/Accounts'; Filter = 'Id eq {0}'; Scope = ' in asset partition (Id=3)' } }
 ) {
     . (Join-Path $PSScriptRoot '..\ResolverContract.ps1')
 }
@@ -92,10 +95,17 @@ Describe 'Asset resolver scope' {
         { Resolve-SafeguardAsset 5 -AssetPartitionId 3 } | Should -Throw "Unable to find asset with Id '5' in asset partition (Id=3)"
     }
 
-    It 'passes through IDs in a partition without a request' {
-        Resolve-SafeguardAssetId 5 -AssetPartitionId 3 | Should -Be 5
-        Resolve-SafeguardAssetAccountId 9 -AssetId 4 -AssetPartitionId 3 | Should -Be 9
+    It 'passes through IDs without a partition and without a request' {
+        Resolve-SafeguardAssetId 5 | Should -Be 5
+        Resolve-SafeguardAssetAccountId 9 -AssetId 4 | Should -Be 9
         $script:RequestMock.Requests.Count | Should -Be 0
+    }
+
+    It 'verifies an account ID in the session partition' {
+        Set-SgPsUnitSession @{ Appliance = '192.0.2.10'; AccessToken = 'unit-test-token'; AssetPartitionId = 4 }
+        $script:RequestMock = New-SgPsUnitRequestMock @{ 'Core GET AssetPartitions/4/Accounts' = { } }
+        { Resolve-SafeguardAssetAccountId 9 -AssetId 4 } | Should -Throw "Unable to find account with Id '9' in asset partition (Id=4)"
+        $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly 'Id eq 9'
     }
 
     It 'uses the session asset partition' {

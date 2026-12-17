@@ -138,7 +138,10 @@ Describe 'Interactive data type resolvers' {
         It 'writes only the option list to the host' {
             Mock Read-Host -ModuleName datatypes { '0' }
             Resolve-SafeguardServiceAccountCredentialType | Should -BeExactly 'None'
-            Should -Invoke Write-Host -ModuleName datatypes -Times 0 -Exactly -ParameterFilter { $Object -isnot [string] }
+            Should -Invoke Write-Host -ModuleName datatypes -Times 0 -Exactly -ParameterFilter {
+                # -Object collects remaining arguments, so inspect each written value.
+                @($Object | Where-Object { $_ -isnot [string] }).Count -gt 0
+            }
         }
     }
 }

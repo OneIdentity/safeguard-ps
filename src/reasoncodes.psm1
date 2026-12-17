@@ -11,45 +11,19 @@ function Resolve-SafeguardReasonCodeId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$ReasonCode
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($ReasonCode.Id -as [int])
-    {
-        $ReasonCode = $ReasonCode.Id
-    }
-
-    if (-not ($ReasonCode -as [int]))
-    {
-        try
-        {
-            $local:ReasonCodes = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "ReasonCodes" `
-                                 -Parameters @{ filter = "Name ieq '$ReasonCode'" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:ReasonCodes = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "ReasonCodes" `
-                                 -Parameters @{ q = $ReasonCode })
-        }
-        if (-not $local:ReasonCodes)
-        {
-            throw "Unable to find reason code matching '$ReasonCode'"
-        }
-        if ($local:ReasonCodes.Count -ne 1)
-        {
-            throw "Found $($local:ReasonCodes.Count) reason codes matching '$ReasonCode'"
-        }
-        $local:ReasonCodes[0].Id
-    }
-    else
-    {
-        $ReasonCode
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $ReasonCode
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $ReasonCode -Noun "reason code"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "ReasonCodes" -Field "Name" -Noun "reason code" -Nouns "reason codes").Id
 }
 
 <#
