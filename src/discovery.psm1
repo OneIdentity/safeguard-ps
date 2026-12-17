@@ -15,16 +15,16 @@ function Resolve-SafeguardAccountDiscoveryScheduleId
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Schedule
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Schedule.Id -as [int])
-    {
-        $Schedule = $Schedule.Id
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Schedule
+    if ($null -eq $local:Id) { $local:Name = Assert-ResolverName $Schedule -Noun "account discovery schedule" }
 
     Import-Module -Name "$PSScriptRoot\assetpartitions.psm1" -Scope Local
     $AssetPartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
@@ -40,43 +40,16 @@ function Resolve-SafeguardAccountDiscoveryScheduleId
         $local:ErrMsgSuffix = ""
     }
 
-    if (-not ($Schedule -as [int]))
+    if ($null -ne $local:Id)
     {
-        try
-        {
-            $local:Schedules = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                    -Parameters @{ filter = "Name ieq '$Schedule'"; fields = "Id" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Schedules = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                    -Parameters @{ q = $Schedule; fields = "Id" })
-        }
-        if (-not $local:Schedules)
-        {
-            throw "Unable to find account discovery schedule matching '$Schedule'$($local:ErrMsgSuffix)"
-        }
-        if ($local:Schedules.Count -ne 1)
-        {
-            throw "Found $($local:Schedules.Count) account discovery schedules matching '$Schedule'$($local:ErrMsgSuffix)"
-        }
-        $local:Schedules[0].Id
+        if (-not $AssetPartitionId) { return $local:Id }
+        return (Confirm-ResolverIdInScope -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Id $local:Id `
+                    -RelativeUrl $local:RelPath -Filter "Id eq $($local:Id)" -Noun "account discovery schedule" -Scope $local:ErrMsgSuffix)
     }
-    else
-    {
-        if ($AssetPartitionId)
-        {
-            $local:Schedules = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                    -Parameters @{ filter = "Id eq $Schedule"; fields = "Id" })
-            if (-not $local:Schedules)
-            {
-                throw "Unable to find account discovery schedule matching '$Schedule'$($local:ErrMsgSuffix)"
-            }
-        }
-        $Schedule
-    }
+
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl $local:RelPath -Field "Name" -Fields "Id" -Noun "account discovery schedule" -Nouns "account discovery schedules" `
+        -Scope $local:ErrMsgSuffix).Id
 }
 
 # Public cmdlets

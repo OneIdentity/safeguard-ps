@@ -11,50 +11,20 @@ function Resolve-SafeguardDirectoryIdentityProviderId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Directory
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Directory.Id -as [int])
-    {
-        $Directory = $Directory.Id
-    }
-
-    if (-not ($Directory -as [int]))
-    {
-        try
-        {
-            $local:Idps = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET IdentityProviders `
-                               -Parameters @{ Filter = "Name ieq '$Directory'" })
-            if (-not $local:Idps)
-            {
-                $local:Idps = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET IdentityProviders `
-                                   -Parameters @{ Filter = "DirectoryProperties.Domains.DomainName ieq '$Directory'" })
-            }
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Idps = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET IdentityProviders `
-                                      -Parameters @{ q = $Directory })
-        }
-        if (-not $local:Idps)
-        {
-            throw "Unable to find directory identity provider matching '$Directory'"
-        }
-        if ($local:Idps.Count -ne 1)
-        {
-            throw "Found $($local:Idps.Count) directory identity providers matching '$Directory'"
-        }
-        $local:Idps[0].Id
-    }
-    else
-    {
-        $Directory
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Directory
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Directory -Noun "directory identity provider"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "IdentityProviders" -Field "Name","DirectoryProperties.Domains.DomainName" `
+        -Noun "directory identity provider" -Nouns "directory identity providers").Id
 }
 function Resolve-SafeguardDirectoryId
 {
@@ -67,46 +37,20 @@ function Resolve-SafeguardDirectoryId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Directory
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Directory.Id -as [int])
-    {
-        $Directory = $Directory.Id
-    }
-
-    if (-not ($Directory -as [int]))
-    {
-        $local:Directories = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Assets `
-                                 -Parameters @{ filter = "IsDirectory eq true and Name ieq '$Directory'" })
-        if (-not $local:Directories)
-        {
-            $local:Directories = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Assets `
-                                     -Parameters @{ filter = "IsDirectory eq true and NetworkAddress ieq '$Directory'" })
-        }
-        if (-not $local:Directories)
-        {
-            $local:Directories = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Assets `
-                                     -Parameters @{ filter = "IsDirectory eq true and DirectoryAssetProperties.Domains.DomainName ieq '$Directory'" })
-        }
-
-        if (-not $local:Directories)
-        {
-            throw "Unable to find directory matching '$Directory'"
-        }
-        if ($local:Directories.Count -ne 1)
-        {
-            throw "Found $($local:Directories.Count) directories matching '$Directory'"
-        }
-        $local:Directories[0].Id
-    }
-    else
-    {
-        $Directory
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Directory
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Directory -Noun "directory"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "Assets" -Prefilter "IsDirectory eq true" -Field "Name","NetworkAddress","DirectoryAssetProperties.Domains.DomainName" `
+        -Noun "directory" -Nouns "directories").Id
 }
 function Resolve-SafeguardDirectoryAccountId
 {
@@ -121,53 +65,29 @@ function Resolve-SafeguardDirectoryAccountId
         [Parameter(Mandatory=$false)]
         [int]$DirectoryId,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Account
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Account.Id -as [int])
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Account
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Account -Noun "account"
+    if ($PSBoundParameters.ContainsKey("DirectoryId"))
     {
-        $Account = $Account.Id
-    }
-
-    if (-not ($Account -as [int]))
-    {
-        if ($PSBoundParameters.ContainsKey("DirectoryId"))
-        {
-            $local:RelativeUrl = "Assets/$DirectoryId/Accounts"
-        }
-        else
-        {
-            $local:RelativeUrl = "AssetAccounts"
-        }
-        try
-        {
-            $local:Accounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $local:RelativeUrl `
-                                   -Parameters @{ filter = "Name ieq '$Account'" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Accounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $local:RelativeUrl `
-                                   -Parameters @{ q = $Account })
-        }
-        if (-not $local:Accounts)
-        {
-            throw "Unable to find account matching '$Account'"
-        }
-        if ($local:Accounts.Count -ne 1)
-        {
-            throw "Found $($local:Accounts.Count) accounts matching '$Account'"
-        }
-        $local:Accounts[0].Id
+        $local:RelativeUrl = "Assets/$DirectoryId/Accounts"
+        $local:Scope = " on directory (Id=$DirectoryId)"
     }
     else
     {
-        $Account
+        $local:RelativeUrl = "AssetAccounts"
+        $local:Scope = ""
     }
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl $local:RelativeUrl -Field "Name" -Noun "account" -Nouns "accounts" -Scope $local:Scope).Id
 }
 # Returns the persisted IsDirectory classification of an asset; throws when it cannot be determined
 function Test-SafeguardDirectoryParentAsset

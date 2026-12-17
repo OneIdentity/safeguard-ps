@@ -45,16 +45,16 @@ function Resolve-SafeguardAsset
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Asset
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Asset.Id -as [int])
-    {
-        $Asset = $Asset.Id
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Asset
+    if ($null -eq $local:Id) { $local:Name = Assert-ResolverName $Asset -Noun "asset" }
 
     Import-Module -Name "$PSScriptRoot\assetpartitions.psm1" -Scope Local
     $AssetPartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
@@ -70,50 +70,26 @@ function Resolve-SafeguardAsset
         $local:ErrMsgSuffix = ""
     }
 
-    if (-not ($Asset -as [int]))
+    if ($null -eq $local:Id)
     {
-        try
-        {
-            $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ filter = "Name ieq '$Asset'" })
-            if (-not $local:Assets)
-            {
-                $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                     -Parameters @{ filter = "NetworkAddress ieq '$Asset'" })
-            }
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ q = $Asset })
-        }
-        if (-not $local:Assets)
-        {
-            throw "Unable to find asset matching '$Asset'$($local:ErrMsgSuffix)"
-        }
-        if ($local:Assets.Count -ne 1)
-        {
-            throw "Found $($local:Assets.Count) assets matching '$Asset'$($local:ErrMsgSuffix)"
-        }
-        $local:Assets[0]
+        Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+            -RelativeUrl $local:RelPath -Field "Name","NetworkAddress" -Noun "asset" -Nouns "assets" -Scope $local:ErrMsgSuffix
     }
     else
     {
         if ($AssetPartitionId)
         {
-            $local:Filter = "Id eq $Asset and AssetPartitionId eq $AssetPartitionId"
+            $local:Filter = "Id eq $($local:Id) and AssetPartitionId eq $AssetPartitionId"
         }
         else
         {
-            $local:Filter = "Id eq $Asset"
+            $local:Filter = "Id eq $($local:Id)"
         }
-        $local:Assets = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                -Parameters @{ filter = $local:Filter })
+        $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
+                                -Parameters @{ filter = $local:Filter } | Where-Object { $null -ne $_ })
         if (-not $local:Assets)
         {
-            throw "Unable to find asset matching '$Asset'$($local:ErrMsgSuffix)"
+            throw (New-Object System.Management.Automation.ItemNotFoundException "Unable to find asset with Id '$($local:Id)'$($local:ErrMsgSuffix)")
         }
         $local:Assets[0]
     }
@@ -133,16 +109,16 @@ function Resolve-SafeguardAssetId
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Asset
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Asset.Id -as [int])
-    {
-        $Asset = $Asset.Id
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Asset
+    if ($null -eq $local:Id) { $local:Name = Assert-ResolverName $Asset -Noun "asset" }
 
     Import-Module -Name "$PSScriptRoot\assetpartitions.psm1" -Scope Local
     $AssetPartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
@@ -158,49 +134,16 @@ function Resolve-SafeguardAssetId
         $local:ErrMsgSuffix = ""
     }
 
-    if (-not ($Asset -as [int]))
+    if ($null -ne $local:Id)
     {
-        try
-        {
-            $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ filter = "Name ieq '$Asset'"; fields = "Id" })
-            if (-not $local:Assets)
-            {
-                $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                     -Parameters @{ filter = "NetworkAddress ieq '$Asset'"; fields = "Id" })
-            }
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ q = $Asset; fields = "Id" })
-        }
-        if (-not $local:Assets)
-        {
-            throw "Unable to find asset matching '$Asset'$($local:ErrMsgSuffix)"
-        }
-        if ($local:Assets.Count -ne 1)
-        {
-            throw "Found $($local:Assets.Count) assets matching '$Asset'$($local:ErrMsgSuffix)"
-        }
-        $local:Assets[0].Id
+        if (-not $AssetPartitionId) { return $local:Id }
+        return (Confirm-ResolverIdInScope -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Id $local:Id `
+                    -RelativeUrl $local:RelPath -Filter "Id eq $($local:Id) and AssetPartitionId eq $AssetPartitionId" `
+                    -Noun "asset" -Scope $local:ErrMsgSuffix)
     }
-    else
-    {
-        if ($AssetPartitionId)
-        {
-            # Make sure it actually exists
-            $local:Assets = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ filter = "Id eq $Asset and AssetPartitionId eq $AssetPartitionId"; fields = "Id" })
-            if (-not $local:Assets)
-            {
-                throw "Unable to find asset matching '$Asset'$($local:ErrMsgSuffix)"
-            }
-        }
-        $Asset
-    }
+
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl $local:RelPath -Field "Name","NetworkAddress" -Fields "Id" -Noun "asset" -Nouns "assets" -Scope $local:ErrMsgSuffix).Id
 }
 function Resolve-SafeguardAssetAccountId
 {
@@ -221,16 +164,16 @@ function Resolve-SafeguardAssetAccountId
         [Parameter(Mandatory=$false)]
         [int]$AssetId = $null,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Account
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Account.Id -as [int])
-    {
-        $Account = $Account.Id
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Account
+    if ($null -eq $local:Id) { $local:Name = Assert-ResolverName $Account -Noun "account" }
 
     Import-Module -Name "$PSScriptRoot\assetpartitions.psm1" -Scope Local
     $AssetPartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
@@ -242,6 +185,15 @@ function Resolve-SafeguardAssetAccountId
     else
     {
         $local:ErrMsgSuffix = ""
+    }
+
+    if ($null -ne $local:Id)
+    {
+        if (-not $AssetPartitionId) { return $local:Id }
+        # AssetPartitionId is not a filterable account property, so membership is checked via the partition path.
+        return (Confirm-ResolverIdInScope -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Id $local:Id `
+                    -RelativeUrl "AssetPartitions/$AssetPartitionId/Accounts" -Filter "Id eq $($local:Id)" `
+                    -Noun "account" -Scope $local:ErrMsgSuffix)
     }
 
     if (-not $AssetId -and ($Asset))
@@ -262,50 +214,8 @@ function Resolve-SafeguardAssetAccountId
         $local:RelPath = "AssetAccounts"
     }
 
-
-    if (-not ($Account -as [int]))
-    {
-        try
-        {
-            $local:Accounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                   -Parameters @{ filter = "Name ieq '$Account'"; fields = "Id" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Accounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                   -Parameters @{ q = $Account; fields = "Id" })
-        }
-        if (-not $local:Accounts)
-        {
-            throw "Unable to find account matching '$Account'$local:ErrMsgSuffix"
-        }
-        if ($local:Accounts.Count -ne 1)
-        {
-            throw "Found $($local:Accounts.Count) accounts matching '$Account'$local:ErrMsgSuffix"
-        }
-        $local:Accounts[0].Id
-    }
-    else
-    {
-        if ($AssetPartitionId)
-        {
-            # AssetPartitionId is not a filterable account property, so partition membership is checked via the partition path
-            $local:Accounts = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ filter = "Id eq $Account"; fields = "Id" })
-            if ($local:Accounts -and $AssetId)
-            {
-                $local:Accounts = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET `
-                                     "AssetPartitions/$AssetPartitionId/Accounts" -Parameters @{ filter = "Id eq $Account"; fields = "Id" })
-            }
-            if (-not $local:Accounts)
-            {
-                throw "Unable to find account matching '$Account'$($local:ErrMsgSuffix)"
-            }
-        }
-        $Account
-    }
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl $local:RelPath -Field "Name" -Fields "Id" -Noun "account" -Nouns "accounts" -Scope $local:ErrMsgSuffix).Id
 }
 
 <#

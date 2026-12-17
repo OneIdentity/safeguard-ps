@@ -11,6 +11,7 @@ function Resolve-SafeguardEntitlementId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Entitlement,
         [Parameter(Mandatory=$false)]
         [switch]$RequireExactName
@@ -19,57 +20,13 @@ function Resolve-SafeguardEntitlementId
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Entitlement.Id -as [int])
-    {
-        $Entitlement = $Entitlement.Id
-    }
-
-    if (-not ($Entitlement -as [int]) -and $RequireExactName)
-    {
-        # Writes must not fall back to a broad search that could select a different entitlement.
-        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-        $local:Name = [string]$Entitlement
-        $local:Entitlements = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Roles `
-                                    -Parameters @{ filter = "Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:Name)'"; fields = "Id,Name" } |
-            Where-Object { $null -ne $_ -and $_.Id -and [string]::Equals([string]$_.Name, $local:Name, [System.StringComparison]::OrdinalIgnoreCase) })
-        if ($local:Entitlements.Count -eq 0)
-        {
-            throw "Unable to find entitlement named '$($local:Name)'"
-        }
-        if ($local:Entitlements.Count -gt 1)
-        {
-            throw "Found $($local:Entitlements.Count) entitlements named '$($local:Name)'; specify the entitlement by Id"
-        }
-        $local:Entitlements[0].Id
-    }
-    elseif (-not ($Entitlement -as [int]))
-    {
-        try
-        {
-            $local:Entitlements = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Roles `
-                                 -Parameters @{ filter = "Name ieq '$Entitlement'" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Entitlements = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Roles `
-                                 -Parameters @{ q = $Entitlement })
-        }
-        if (-not $local:Entitlements)
-        {
-            throw "Unable to find Entitlement matching '$Entitlement'"
-        }
-        if ($local:Entitlements.Count -ne 1)
-        {
-            throw "Found $($local:Entitlements.Count) Entitlements matching '$Entitlement'"
-        }
-        $local:Entitlements[0].Id
-    }
-    else
-    {
-        $Entitlement
-    }
+    # Every lookup is exact, so -RequireExactName is accepted for callers but has no additional effect.
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Entitlement
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Entitlement -Noun "entitlement"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "Roles" -Field "Name" -Fields "Id" -Noun "entitlement" -Nouns "entitlements").Id
 }
 
 <#

@@ -242,10 +242,10 @@
                 $rdp.ApplicationAlias -eq "user-supplied" -and [string]::IsNullOrEmpty($rdp.ApplicationProgram)
         }
         foreach ($invalidAccount in @(
-            @{ Label = "unknown"; Account = "$($names.Account)_Missing"; Message = "Unable to find policy account matching" }
-            @{ Label = "ambiguous local"; Account = $names.Shared; Message = "policy accounts matching" }
-            @{ Label = "ambiguous directory"; Account = $names.DirLogin; Message = "policy accounts matching" }
-            @{ Label = "unknown directory-qualified"; Account = "$($names.Dir)\$($names.Account)"; Message = "Unable to find policy account matching" }
+            @{ Label = "unknown"; Account = "$($names.Account)_Missing"; Message = "Unable to find policy account named '$($names.Account)_Missing'" }
+            @{ Label = "ambiguous local"; Account = $names.Shared; Message = "policy accounts named '$($names.Shared)'" }
+            @{ Label = "ambiguous directory"; Account = $names.DirLogin; Message = "policy accounts named '$($names.DirLogin)'" }
+            @{ Label = "unknown directory-qualified"; Account = "$($names.Dir)\$($names.Account)"; Message = "Unable to find policy account named '$($names.Account)' on policy asset '$($names.Dir)'" }
             @{ Label = "off-host local"; Account = $otherAccount.Id; Message = "60377" }
         )) {
             Test-SgPsAssertThrows "Add rejects an $($invalidAccount.Label) RDP login account" {
@@ -275,10 +275,10 @@
         } -ExpectedMessage "60377"
         Test-SgPsAssertThrows "Edit rejects an unknown RDP login account" {
             Edit-SafeguardAccessPolicy -Insecure $editId -RdpApplicationHostAccount "$($names.Account)_Missing"
-        } -ExpectedMessage "Unable to find policy account matching"
+        } -ExpectedMessage "Unable to find policy account named '$($names.Account)_Missing'"
         Test-SgPsAssertThrows "Edit rejects an ambiguous directory login account name" {
             Edit-SafeguardAccessPolicy -Insecure $editId -RdpApplicationHostAccount $names.DirLogin
-        } -ExpectedMessage "policy accounts matching"
+        } -ExpectedMessage "policy accounts named '$($names.DirLogin)'"
         Test-SgPsAssert "Rejected Edit host conveniences leave the stored references unchanged" {
             Test-RdpHostReference -Rdp (Get-RdpProperties $editId) -AssetId $hostAsset.Id -AccountId $hostShared -LoginAssetId $hostAsset.Id
         }

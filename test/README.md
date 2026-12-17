@@ -114,6 +114,12 @@ or `-ChangedSince`.
 
 Internal helpers use the same per-module layout. Test them directly when the checkout module makes
 them available, or use Pester's `InModuleScope` for private functions in `safeguard-ps.psm1`.
+Each module's `Resolve-*` helpers are tested in `test/Unit/<module>/resolve.Tests.ps1`. ID and name
+resolvers dot-source the shared `test/Unit/ResolverContract.ps1` cases inside a `Describe -ForEach`
+over resolver specs (see the key list at the top of that file). Those cases cover pass-through of
+any integer ID (built-in objects use zero or negative IDs), blank input, escaped exact-name lookups
+by field precedence, none-found and ambiguous errors, and the `q` retry after a rejected filter. Add
+per-module cases for scoping, object results, and other behavior specific to the helper.
 Use in-memory streams for SSE parsing and mock the REST boundary for request and response tests.
 
 ### Contract tests
@@ -170,7 +176,9 @@ BeforeEach {
 
 Routes use the key `Service Method RelativeUrl`. Each route script block receives a request object
 with `Service`, `Method`, `RelativeUrl`, `Parameters`, and `Body`. The mock appends it to `.Requests`
-before responding or throwing for an unexpected request. To fake an appliance session, pair
+before responding or throwing for an unexpected request. A route that outputs nothing does not
+match the appliance for empty collections: `Invoke-SafeguardMethod` emits an empty JSON array as
+one empty-array object, so return `, @()` to model it. To fake an appliance session, pair
 `Save-SgPsUnitSession` and `Restore-SgPsUnitSession` in setup and cleanup. Use `Set-SgPsUnitSession`
 for synthetic defaults, or pass `-Session` with a custom hashtable or `$null`.
 

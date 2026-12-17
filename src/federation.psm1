@@ -21,44 +21,30 @@ function Resolve-SafeguardExternalFederationIdentityProviderId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Provider
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Provider.Id -as [int])
-    {
-        $Provider = $Provider.Id
-    }
-
-    if ($Provider -as [int])
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Provider
+    if ($null -ne $local:Id)
     {
         # Verify the ID actually refers to an external federation provider
-        $local:Idp = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "IdentityProviders/$($Provider -as [int])")
+        $local:Idp = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "IdentityProviders/$($local:Id)")
         if ($local:Idp.TypeReferenceName -ne "ExternalFederation")
         {
-            throw "Identity provider '$Provider' is of type '$($local:Idp.TypeReferenceName)', not ExternalFederation"
+            throw "Identity provider '$($local:Id)' is of type '$($local:Idp.TypeReferenceName)', not ExternalFederation"
         }
-        $local:Idp.Id
+        return $local:Idp.Id
     }
-    else
-    {
-        $local:EscapedName = $Provider -replace "'", "\'"
-        $local:Idps = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "IdentityProviders" `
-                            -Parameters @{ filter = "Name ieq '$($local:EscapedName)'" })
-        # Constrain client-side to external federation to be robust across appliance versions
-        $local:Idps = @($local:Idps | Where-Object { $_.TypeReferenceName -eq "ExternalFederation" })
-        if (-not $local:Idps)
-        {
-            throw "Unable to find external federation identity provider matching '$Provider'"
-        }
-        if ($local:Idps.Count -ne 1)
-        {
-            throw "Found $($local:Idps.Count) external federation identity providers matching '$Provider'"
-        }
-        $local:Idps[0].Id
-    }
+    $local:Name = Assert-ResolverName $Provider -Noun "external federation identity provider"
+    # Constrain client-side to external federation to be robust across appliance versions
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "IdentityProviders" -Field "Name" -Require @{ TypeReferenceName = "ExternalFederation" } `
+        -Noun "external federation identity provider" -Nouns "external federation identity providers").Id
 }
 
 <#

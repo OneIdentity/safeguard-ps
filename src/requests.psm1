@@ -12,50 +12,19 @@ function Resolve-SafeguardRequestableAssetId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Asset
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Asset.Id -as [int])
-    {
-        $Asset = $Asset.Id
-    }
-
-    if (-not ($Asset -as [int]))
-    {
-        try
-        {
-            $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Me/AccessRequestAssets" `
-                                 -Parameters @{ filter = "Name ieq '$Asset'" })
-            if (-not $local:Assets)
-            {
-                $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Me/AccessRequestAssets" `
-                                     -Parameters @{ filter = "NetworkAddress ieq '$Asset'" })
-            }
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Assets = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Me/AccessRequestAssets" `
-                                 -Parameters @{ q = $Asset })
-        }
-        if (-not $local:Assets)
-        {
-            throw "Unable to find a requestable asset matching '$Asset'"
-        }
-        if ($local:Assets.Count -ne 1)
-        {
-            throw "Found $($local:Assets.Count) requestable assets matching '$Asset'"
-        }
-        $local:Assets[0].Id
-    }
-    else
-    {
-        $Asset
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Asset
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Asset -Noun "requestable asset"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "Me/AccessRequestAssets" -Field "Name","NetworkAddress" -Noun "requestable asset" -Nouns "requestable assets").Id
 }
 function Resolve-SafeguardRequestableAccountId
 {
@@ -70,6 +39,7 @@ function Resolve-SafeguardRequestableAccountId
         [Parameter(Mandatory=$true)]
         [int]$AssetId,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Account,
         [Parameter(Mandatory=$false)]
         [ValidateSet("Password", "SSHKey", "SSH", "RemoteDesktop", "RDP", "RemoteDesktopApplication", "RDPApplication", "RDPApp", "Telnet", "APIKey", "File", IgnoreCase=$true)]
@@ -79,37 +49,14 @@ function Resolve-SafeguardRequestableAccountId
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($Account.Id -as [int])
-    {
-        $Account = $Account.Id
-    }
-
-    if (-not ($Account -as [int]))
-    {
-        $local:RelativeUrl = "Me/RequestEntitlements"
-        try
-        {
-            $local:Accounts = @((Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $local:RelativeUrl -Parameters @{AccessRequestType = "$AccessRequestType"; assetIds = "$AssetId"; filter = "Account.Name ieq '$Account'" }).Account | Sort-Object Id -Unique)
-        }
-        catch
-        {
-            Write-Verbose $_
-            $local:Accounts = @((Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $local:RelativeUrl -Parameters @{AccessRequestType = "$AccessRequestType"; assetIds = "$AssetId"; q = $Account }).Account | Sort-Object Id -Unique)
-        }
-        if (-not $local:Accounts)
-        {
-            throw "Unable to find a requestable account matching '$Account'"
-        }
-        if ($local:Accounts.Count -gt 1)
-        {
-            throw "Found $($local:Accounts.Count) requestable accounts matching '$Account'"
-        }
-        $local:Accounts[0].Id
-    }
-    else
-    {
-        $Account
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Account
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $Account -Noun "requestable account"
+    $local:Match = (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "Me/RequestEntitlements" -Parameters @{ AccessRequestType = "$AccessRequestType"; assetIds = "$AssetId" } `
+        -Field "Account.Name" -IdProperty "Account.Id" -Verb "named" -Noun "requestable account" -Nouns "requestable accounts")
+    $local:Match.Account.Id
 }
 function New-RequestableAccountObject
 {

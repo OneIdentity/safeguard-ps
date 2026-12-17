@@ -47,6 +47,339 @@ function Split-SafeguardQualifiedName
     [pscustomobject]@{ Parent = $null; Name = $Value }
 }
 
+function ConvertTo-ResolverId
+{
+    [CmdletBinding()]
+    [OutputType([int])]
+    Param(
+        [Parameter(Mandatory=$true,Position=0)]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [object]$Value
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    # Returns nothing when the value is not an ID; every integer is an ID, including built-in zero and negative IDs.
+    $local:Candidate = $Value
+    if ($local:Candidate -is [System.Collections.IDictionary])
+    {
+        if (-not $local:Candidate.Contains("Id")) { return }
+        $local:Candidate = $local:Candidate["Id"]
+    }
+    elseif ($null -ne $local:Candidate -and $local:Candidate -isnot [string] -and $local:Candidate -isnot [System.ValueType])
+    {
+        $local:Property = $local:Candidate.PSObject.Properties["Id"]
+        if (-not $local:Property) { return }
+        $local:Candidate = $local:Property.Value
+    }
+    if ($local:Candidate -is [int] -or $local:Candidate -is [long] -or $local:Candidate -is [System.Int16] -or $local:Candidate -is [byte])
+    {
+        return [int]$local:Candidate
+    }
+    $local:Parsed = 0
+    if ($local:Candidate -is [string] -and
+        [int]::TryParse($local:Candidate.Trim(), [System.Globalization.NumberStyles]::AllowLeadingSign,
+                        [System.Globalization.CultureInfo]::InvariantCulture, [ref]$local:Parsed))
+    {
+        return $local:Parsed
+    }
+}
+
+function Assert-ResolverName
+{
+    [CmdletBinding()]
+    [OutputType([string])]
+    Param(
+        [Parameter(Mandatory=$true,Position=0)]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [object]$Value,
+        [Parameter(Mandatory=$true)]
+        [string]$Noun
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    if ($null -eq $Value -or [string]::IsNullOrWhiteSpace([string]$Value))
+    {
+        $local:Article = "a"
+        if ($Noun -match "^[aeio]") { $local:Article = "an" }
+        throw "Specify $($local:Article) $Noun by Id or name"
+    }
+    [string]$Value
+}
+
+function Get-ResolverPathValue
+{
+    [CmdletBinding()]
+    [OutputType([object])]
+    Param(
+        [Parameter(Mandatory=$true,Position=0)]
+        [AllowNull()]
+        [object]$InputObject,
+        [Parameter(Mandatory=$true,Position=1)]
+        [string]$Path
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    # Collections along a dotted path are flattened, so a nested list matches if any element matches.
+    $local:Values = @($InputObject)
+    foreach ($local:Segment in ($Path -split "\."))
+    {
+        $local:Next = @()
+        foreach ($local:Item in $local:Values)
+        {
+            if ($null -eq $local:Item) { continue }
+            if ($local:Item -is [System.Collections.IDictionary])
+            {
+                if ($local:Item.Contains($local:Segment)) { $local:Next += @($local:Item[$local:Segment]) }
+            }
+            elseif ($local:Item.PSObject.Properties[$local:Segment])
+            {
+                $local:Next += @($local:Item.PSObject.Properties[$local:Segment].Value)
+            }
+        }
+        $local:Values = @($local:Next | Where-Object { $null -ne $_ })
+    }
+    $local:Values
+}
+
+function Test-FilterRejection
+{
+    [CmdletBinding()]
+    [OutputType([bool])]
+    Param(
+        [Parameter(Mandatory=$true,Position=0)]
+        [object]$ErrorRecord
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Exception = $ErrorRecord
+    if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $local:Exception = $ErrorRecord.Exception }
+    while ($null -ne $local:Exception)
+    {
+        $local:Status = $local:Exception.PSObject.Properties["HttpStatusCode"]
+        if ($local:Status -and [int]$local:Status.Value -eq 400) { return $true }
+        $local:Exception = $local:Exception.InnerException
+    }
+    $false
+}
+
+function Find-ResolverMatch
+{
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true)]
+        [string]$Name,
+        [Parameter(Mandatory=$true)]
+        [string]$RelativeUrl,
+        [Parameter(Mandatory=$true)]
+        [string[]]$Field,
+        [Parameter(Mandatory=$true)]
+        [string]$Noun,
+        [Parameter(Mandatory=$true)]
+        [string]$Nouns,
+        [Parameter(Mandatory=$false)]
+        [string]$Prefilter,
+        [Parameter(Mandatory=$false)]
+        [hashtable]$Parameters = @{},
+        [Parameter(Mandatory=$false)]
+        [string[]]$Fields,
+        [Parameter(Mandatory=$false)]
+        [hashtable]$Require = @{},
+        [Parameter(Mandatory=$false)]
+        [string]$IdProperty = "Id",
+        [Parameter(Mandatory=$false)]
+        [string]$Verb,
+        [Parameter(Mandatory=$false)]
+        [string]$Scope,
+        [Parameter(Mandatory=$false)]
+        [string]$SpecifyNoun,
+        [Parameter(Mandatory=$false)]
+        [string]$Hint,
+        [Parameter(Mandatory=$false)]
+        [switch]$AllMatches
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:BaseParameters = @{}
+    foreach ($local:Key in $Parameters.Keys) { $local:BaseParameters[$local:Key] = $Parameters[$local:Key] }
+    if ($Fields)
+    {
+        # The exact-match post-filter needs the matched fields and the ID in each result.
+        $local:Projection = @($Fields) + @($Field) + @($Require.Keys) + @($IdProperty) | Select-Object -Unique
+        $local:BaseParameters["fields"] = ($local:Projection -join ",")
+    }
+
+    $local:Accept = {
+        param($Item, $Path)
+        if ($null -eq $Item) { return $false }
+        $local:Values = @(Get-ResolverPathValue $Item $Path)
+        foreach ($local:Value in $local:Values)
+        {
+            if ([string]::Equals([string]$local:Value, $Name, [System.StringComparison]::OrdinalIgnoreCase))
+            {
+                foreach ($local:RequiredPath in $Require.Keys)
+                {
+                    $local:Actual = @(Get-ResolverPathValue $Item $local:RequiredPath | Where-Object {
+                        [string]::Equals([string]$_, [string]$Require[$local:RequiredPath], [System.StringComparison]::OrdinalIgnoreCase) })
+                    if ($local:Actual.Count -eq 0) { return $false }
+                }
+                return $true
+            }
+        }
+        $false
+    }
+
+    # Requests run in the calling module's scope so they behave like requests made by the resolver itself.
+    $local:CallerModule = $PSCmdlet.SessionState.Module
+    $local:Get = {
+        param($AccessToken, $Appliance, $Insecure, $RelativeUrl, $Parameters)
+        Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $RelativeUrl -Parameters $Parameters
+    }
+    $local:Send = {
+        param($Parameters)
+        if ($CallerModule) { & $CallerModule $Get $AccessToken $Appliance $Insecure.IsPresent $RelativeUrl $Parameters }
+        else { & $Get $AccessToken $Appliance $Insecure.IsPresent $RelativeUrl $Parameters }
+    }
+    $local:Escaped = ConvertTo-SafeguardFilterStringLiteral $Name
+    $local:Matched = @()
+    $local:Searched = $null
+    foreach ($local:CurrentField in $Field)
+    {
+        $local:Request = @{}
+        foreach ($local:Key in $local:BaseParameters.Keys) { $local:Request[$local:Key] = $local:BaseParameters[$local:Key] }
+        $local:Condition = "$($local:CurrentField) ieq '$($local:Escaped)'"
+        if ($Prefilter) { $local:Condition = "$Prefilter and $($local:Condition)" }
+        $local:Request["filter"] = $local:Condition
+        try
+        {
+            $local:Results = @(& $local:Send $local:Request)
+        }
+        catch
+        {
+            if (-not (Test-FilterRejection $_)) { throw }
+            Write-Verbose "Filter '$($local:Condition)' was rejected, searching with the q parameter"
+            $local:Request = @{}
+            foreach ($local:Key in $local:BaseParameters.Keys) { $local:Request[$local:Key] = $local:BaseParameters[$local:Key] }
+            $local:Request["q"] = $Name
+            if ($Prefilter) { $local:Request["filter"] = $Prefilter }
+            $local:Searched = @(& $local:Send $local:Request)
+            break
+        }
+        $local:Matched = @($local:Results | Where-Object { & $local:Accept $_ $local:CurrentField })
+        if ($local:Matched.Count -gt 0) { break }
+    }
+    if ($null -ne $local:Searched)
+    {
+        foreach ($local:CurrentField in $Field)
+        {
+            $local:Matched = @($local:Searched | Where-Object { & $local:Accept $_ $local:CurrentField })
+            if ($local:Matched.Count -gt 0) { break }
+        }
+    }
+
+    # The same object can be returned more than once, for example an account granted by several policies.
+    $local:Unique = @()
+    $local:SeenIds = @{}
+    foreach ($local:Item in $local:Matched)
+    {
+        $local:Key = [string](@(Get-ResolverPathValue $local:Item $IdProperty) | Select-Object -First 1)
+        if (-not $local:SeenIds.ContainsKey($local:Key))
+        {
+            $local:SeenIds[$local:Key] = $true
+            $local:Unique += $local:Item
+        }
+    }
+
+    if (-not $Verb)
+    {
+        $Verb = "matching"
+        if ($Field.Count -eq 1 -and $Field[0] -eq "Name") { $Verb = "named" }
+    }
+    if ($local:Unique.Count -eq 0)
+    {
+        throw (New-Object System.Management.Automation.ItemNotFoundException "Unable to find $Noun $Verb '$Name'$Scope")
+    }
+    if ($local:Unique.Count -gt 1 -and -not $AllMatches)
+    {
+        if (-not $Hint)
+        {
+            if (-not $SpecifyNoun) { $SpecifyNoun = $Noun }
+            $Hint = "specify the $SpecifyNoun by Id"
+        }
+        throw "Found $($local:Unique.Count) $Nouns $Verb '$Name'$Scope; $Hint"
+    }
+    # With -AllMatches the caller receives the array as a single pipeline object.
+    if ($AllMatches) { return ,$local:Unique }
+    $local:Unique[0]
+}
+
+function Confirm-ResolverIdInScope
+{
+    [CmdletBinding()]
+    [OutputType([int])]
+    Param(
+        [Parameter(Mandatory=$false)]
+        [string]$Appliance,
+        [Parameter(Mandatory=$false)]
+        [object]$AccessToken,
+        [Parameter(Mandatory=$false)]
+        [switch]$Insecure,
+        [Parameter(Mandatory=$true)]
+        [int]$Id,
+        [Parameter(Mandatory=$true)]
+        [string]$RelativeUrl,
+        [Parameter(Mandatory=$true)]
+        [string]$Filter,
+        [Parameter(Mandatory=$true)]
+        [string]$Noun,
+        [Parameter(Mandatory=$false)]
+        [string]$Scope
+    )
+
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
+
+    $local:Get = {
+        param($AccessToken, $Appliance, $Insecure, $RelativeUrl, $Parameters)
+        Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET $RelativeUrl -Parameters $Parameters
+    }
+    $local:Parameters = @{ filter = $Filter; fields = "Id" }
+    $local:CallerModule = $PSCmdlet.SessionState.Module
+    if ($local:CallerModule)
+    {
+        $local:Items = @(& $local:CallerModule $local:Get $AccessToken $Appliance $Insecure.IsPresent $RelativeUrl $local:Parameters)
+    }
+    else
+    {
+        $local:Items = @(& $local:Get $AccessToken $Appliance $Insecure.IsPresent $RelativeUrl $local:Parameters)
+    }
+    # An empty JSON array can arrive as a single empty-array object, so flatten before matching.
+    $local:Found = @($local:Items | ForEach-Object { $_ } | Where-Object { $null -ne $_ -and (ConvertTo-ResolverId $_) -eq $Id })
+    if ($local:Found.Count -eq 0)
+    {
+        throw (New-Object System.Management.Automation.ItemNotFoundException "Unable to find $Noun with Id '$Id'$Scope")
+    }
+    $Id
+}
+
 function New-SafeguardListQueryParameter
 {
     [CmdletBinding()]
@@ -750,7 +1083,7 @@ function Wait-ForPatchDistribution
     Write-Host "Safeguard patch distribution completed...~$($local:TimeElapsed) seconds"
 }
 
-function Resolve-SafeguardAssetId
+function Resolve-SafeguardAssetOrDirectoryId
 {
     [CmdletBinding()]
     Param(
@@ -761,29 +1094,37 @@ function Resolve-SafeguardAssetId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Asset
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
+    $local:Id = ConvertTo-ResolverId $Asset
+    if ($null -ne $local:Id)
+    {
+        Import-Module -Name "$PSScriptRoot\assets.psm1" -Scope Local
+        return (Resolve-SafeguardAssetId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $local:Id)
+    }
+    $local:Name = Assert-ResolverName $Asset -Noun "asset or directory"
+
     try
     {
         Import-Module -Name "$PSScriptRoot\assets.psm1" -Scope Local
-        Resolve-SafeguardAssetId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $Asset
+        Resolve-SafeguardAssetId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $local:Name
     }
-    catch
+    catch [System.Management.Automation.ItemNotFoundException]
     {
         Write-Verbose "Unable to resolve to asset ID, trying directories"
         try
         {
             Import-Module -Name "$PSScriptRoot\directories.psm1" -Scope Local
-            Resolve-SafeguardDirectoryId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $Asset
+            Resolve-SafeguardDirectoryId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $local:Name
         }
-        catch
+        catch [System.Management.Automation.ItemNotFoundException]
         {
-            Write-Verbose "Unable to resolve to directory ID"
-            throw "Cannot determine asset ID for '$Asset'"
+            throw (New-Object System.Management.Automation.ItemNotFoundException "Unable to find asset or directory matching '$($local:Name)'")
         }
     }
 }
@@ -799,29 +1140,35 @@ function Resolve-SafeguardAccountIdWithoutAssetId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Account
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
+    Import-Module -Name "$PSScriptRoot\assets.psm1" -Scope Local
+    # Directory resolvers pass IDs through, so only names fall back to directories.
+    if ($null -ne (ConvertTo-ResolverId $Account))
+    {
+        return (Resolve-SafeguardAssetAccountId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $Account)
+    }
     try
     {
-        Import-Module -Name "$PSScriptRoot\assets.psm1" -Scope Local
         Resolve-SafeguardAssetAccountId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $Account
     }
-    catch
+    catch [System.Management.Automation.ItemNotFoundException]
     {
         Write-Verbose "Unable to resolve to asset account ID, trying directories"
+        $local:AssetError = $_
         try
         {
             Import-Module -Name "$PSScriptRoot\directories.psm1" -Scope Local
             Resolve-SafeguardDirectoryAccountId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure $Account
         }
-        catch
+        catch [System.Management.Automation.ItemNotFoundException]
         {
-            Write-Verbose "Unable to resolve to directory account ID"
-            throw "Cannot determine account ID for '$Account'"
+            throw $local:AssetError
         }
     }
 }
@@ -839,29 +1186,35 @@ function Resolve-SafeguardAccountIdWithAssetId
         [Parameter(Mandatory=$true,Position=0)]
         [int]$AssetId,
         [Parameter(Mandatory=$true,Position=1)]
+        [AllowEmptyString()]
         [object]$Account
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
+    Import-Module -Name "$PSScriptRoot\assets.psm1" -Scope Local
+    # Directory resolvers pass IDs through, so only names fall back to directories.
+    if ($null -ne (ConvertTo-ResolverId $Account))
+    {
+        return (Resolve-SafeguardAssetAccountId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure -AssetId $AssetId $Account)
+    }
     try
     {
-        Import-Module -Name "$PSScriptRoot\assets.psm1" -Scope Local
         Resolve-SafeguardAssetAccountId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure -AssetId $AssetId $Account
     }
-    catch
+    catch [System.Management.Automation.ItemNotFoundException]
     {
         Write-Verbose "Unable to resolve to asset account ID, trying directories"
+        $local:AssetError = $_
         try
         {
             Import-Module -Name "$PSScriptRoot\directories.psm1" -Scope Local
             Resolve-SafeguardDirectoryAccountId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure -DirectoryId $AssetId $Account
         }
-        catch
+        catch [System.Management.Automation.ItemNotFoundException]
         {
-            Write-Verbose "Unable to resolve to directory account ID"
-            throw "Cannot determine asset ID for '$Asset'"
+            throw $local:AssetError
         }
     }
 }
@@ -877,45 +1230,18 @@ function Resolve-ReasonCodeId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$ReasonCode
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($ReasonCode.Id -as [int])
-    {
-        $ReasonCode = $ReasonCode.Id
-    }
-
-    if (-not ($ReasonCode -as [int]))
-    {
-        try
-        {
-            $local:ReasonCodes = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
-                                      Core GET ReasonCodes -Parameters @{ filter = "Name ieq '$ReasonCode'" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:ReasonCodes = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure `
-                                      Core GET ReasonCodes -Parameters @{ q = $ReasonCode })
-        }
-        if (-not $local:ReasonCodes)
-        {
-            throw "Unable to find reason code registration matching '$ReasonCode'"
-        }
-        if ($local:ReasonCodes.Count -ne 1)
-        {
-            throw "Found $($local:ReasonCodes.Count) reason code registration matching '$ReasonCode'"
-        }
-        $local:ReasonCodes[0].Id
-    }
-    else
-    {
-        $ReasonCode
-    }
+    $local:Id = ConvertTo-ResolverId $ReasonCode
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $ReasonCode -Noun "reason code"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "ReasonCodes" -Field "Name" -Noun "reason code" -Nouns "reason codes").Id
 }
 
 function Resolve-DomainNameFromIdentityProvider

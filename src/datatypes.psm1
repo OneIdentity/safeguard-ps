@@ -22,20 +22,22 @@ function Resolve-SafeguardPlatform
         $Platform = $Platform.Id
     }
 
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
     while (-not $($Platform -as [int]))
     {
         Write-Host "Searching for platforms with '$Platform'"
+        $local:Escaped = ConvertTo-SafeguardFilterStringLiteral ([string]$Platform)
         try
         {
             $local:Platforms = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Platforms `
-                                    -Parameters @{ Filter = "DisplayName icontains '$Platform' and Id ge 500" })
+                                    -Parameters @{ Filter = "DisplayName icontains '$($local:Escaped)' and Id ge 500" })
         }
         catch
         {
             Write-Verbose $_
             Write-Verbose "Caught exception with icontains filter, trying with contains filter"
             $local:Platforms = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Platforms `
-                                    -Parameters @{ Filter = "DisplayName contains '$Platform' and Id ge 500" })
+                                    -Parameters @{ Filter = "DisplayName contains '$($local:Escaped)' and Id ge 500" })
         }
         if (-not $local:Platforms)
         {
@@ -84,13 +86,15 @@ function Resolve-SafeguardLdapDirectoryPlatform
         $Platform = $Platform.Id
     }
 
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
     while (-not $($Platform -as [int]))
     {
         Write-Host "Searching for LDAP platforms with '$Platform'"
+        $local:Escaped = ConvertTo-SafeguardFilterStringLiteral ([string]$Platform)
         try
         {
             $local:Platforms = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Platforms `
-                                    -Parameters @{ filter = "DisplayName icontains '$Platform' and DeviceClass eq 'Directory' and Id ne 522 and Id ge 500"; `
+                                    -Parameters @{ filter = "DisplayName icontains '$($local:Escaped)' and DeviceClass eq 'Directory' and Id ne 522 and Id ge 500"; `
                                                    fields = "Id,DisplayName"; orderby = "Id" })
         }
         catch
@@ -98,7 +102,7 @@ function Resolve-SafeguardLdapDirectoryPlatform
             Write-Verbose $_
             Write-Verbose "Caught exception with icontains filter, trying with contains filter"
             $local:Platforms = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Platforms `
-                                    -Parameters @{ filter = "DisplayName contains '$Platform' and DeviceClass eq 'Directory' and Id ne 522 and Id ge 500"; `
+                                    -Parameters @{ filter = "DisplayName contains '$($local:Escaped)' and DeviceClass eq 'Directory' and Id ne 522 and Id ge 500"; `
                                                    fields = "Id,DisplayName"; orderby = "Id" })
         }
         if (-not $local:Platforms)
@@ -135,8 +139,6 @@ function Resolve-SafeguardServiceAccountCredentialType
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
-    Write-Host $PSBoundParameters
-    Write-Host $PSCmdlet
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
     $local:CredentialTypes = @(
@@ -159,10 +161,12 @@ function Resolve-SafeguardServiceAccountCredentialType
             $local:i += 1
         }
         Write-Host "]"
-        $local:i = (Read-Host "Select option (0-$($local:CredentialTypes.Count - 1))")
-        if (($local:i -as [int]) -ge 0 -and ($local:i -as [int]) -lt $local:CredentialTypes.Count)
+        $local:Answer = (Read-Host "Select option (0-$($local:CredentialTypes.Count - 1))")
+        # Blank or non-numeric answers re-prompt rather than selecting option 0.
+        $local:Choice = -1
+        if ([int]::TryParse([string]$local:Answer, [ref]$local:Choice) -and $local:Choice -ge 0 -and $local:Choice -lt $local:CredentialTypes.Count)
         {
-            $local:Selection = $local:CredentialTypes[$local:i]
+            $local:Selection = $local:CredentialTypes[$local:Choice]
         }
     } until ($local:Selection)
     $local:Selection.Name

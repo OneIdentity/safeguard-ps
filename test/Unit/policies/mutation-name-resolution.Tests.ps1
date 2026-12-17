@@ -167,10 +167,10 @@ Describe 'Mutation name resolution' {
         }
     }
 
-    Describe 'Read-only resolution is unchanged' {
-        It 'Still accepts the only result returned for a policy read' {
+    Describe 'Read-only resolution requires an exact name' {
+        It 'Rejects the only result returned for a policy read when it is a near match' {
             $script:Responses["AccessPolicies|Name ieq 'Ops'"] = @(PolicyItem 127 'Ops 2' 9 'Ent')
-            Resolve-SafeguardAccessPolicyId 'Ops' | Should -Be 127
+            { Resolve-SafeguardAccessPolicyId 'Ops' } | Should -Throw "*Unable to find access policy named 'Ops'*"
         }
     }
 }

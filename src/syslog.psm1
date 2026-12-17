@@ -1,4 +1,4 @@
-﻿<# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
+<# Copyright (c) 2026 One Identity LLC. All rights reserved. #>
 #Helper
 function Resolve-SafeguardSyslogServerId
 {
@@ -11,59 +11,19 @@ function Resolve-SafeguardSyslogServerId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true, Position=0)]
+        [AllowEmptyString()]
         [object]$ToResolve
     )
 
-    $local:RelPath = "SyslogServers"
-    $local:ResourceType = "syslog server"
-    $local:ErrMsgSuffix = "in $($local:ResourceType)"
-    $local:Resources = $null
+    if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
+    if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($ToResolve.Id -as [int])
-    {
-        $ToResolve = $ToResolve.Id
-    }
-
-    if (-not ($ToResolve -as [int]))
-    {
-        try
-        {
-            $local:Resources = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ filter = "Name ieq '$ToResolve'"; fields = "Id" })
-            if (-not $local:Resources)
-            {
-                $local:Resources = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                     -Parameters @{ filter = "NetworkAddress ieq '$ToResolve'"; fields = "Id" })
-            }
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:Resources = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                 -Parameters @{ q = $ToResolve; fields = "Id" })
-        }
-        if (-not $local:Resources)
-        {
-            throw "Unable to find $($local:ResourceType) matching '$ToResolve' $($local:ErrMsgSuffix)"
-        }
-        if ($local:Resources.Count -ne 1)
-        {
-            throw "Found $($local:Resources.Count) $($local:ResourceType) matching '$ToResolve' $($local:ErrMsgSuffix)"
-        }
-        $local:Resources[0].Id
-    }
-    else
-    {
-        # Make sure it actually exists
-        $local:Resources = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-            -Parameters @{ filter = "Id eq $ToResolve"; fields = "Id" })
-        if (-not $local:Resources)
-        {
-            throw "Unable to find $($local:ResourceType) matching '$ToResolve' $($local:ErrMsgSuffix)"
-        }
-        $ToResolve
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $ToResolve
+    if ($null -ne $local:Id) { return $local:Id }
+    $local:Name = Assert-ResolverName $ToResolve -Noun "syslog server"
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl "SyslogServers" -Field "Name","NetworkAddress" -Fields "Id" -Noun "syslog server" -Nouns "syslog servers").Id
 }
 
 <#

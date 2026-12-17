@@ -11,55 +11,33 @@ function Resolve-SafeguardUserObject
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$User
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($User.Id -as [int])
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $User
+    if ($null -ne $local:Id)
     {
-        $User = $User.Id
+        return (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Users/$($local:Id)")
     }
-
-    if (-not ($User -as [int]))
+    $local:Name = Assert-ResolverName $User -Noun "user"
+    $local:NameParts = Split-SafeguardQualifiedName $local:Name -Format 'provider\user'
+    $Qualifier = @{}
+    if ($null -ne $local:NameParts.Parent)
     {
-        Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-        $local:NameParts = Split-SafeguardQualifiedName ([string]$User) -Format 'provider\user'
-        $local:PreFilter = ""
-        if ($null -ne $local:NameParts.Parent)
-        {
-            $local:PreFilter = "IdentityProvider.Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:NameParts.Parent)' and "
+        $Qualifier = @{
+            Prefilter = "IdentityProvider.Name ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:NameParts.Parent)'"
+            Require = @{ "IdentityProvider.Name" = $local:NameParts.Parent }
+            Scope = " in identity provider '$($local:NameParts.Parent)'"
         }
-        # Login names take precedence over display names, within the requested provider.
-        $local:Users = @()
-        foreach ($local:Field in "Name", "DisplayName")
-        {
-            $local:Filter = "$($local:PreFilter)$local:Field ieq '$(ConvertTo-SafeguardFilterStringLiteral $local:NameParts.Name)'"
-            $local:Users = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET Users `
-                                -Parameters @{ filter = $local:Filter } |
-                Where-Object {
-                    $null -ne $_ -and $_.Id -and
-                    [string]::Equals([string]$_.$local:Field, $local:NameParts.Name, [System.StringComparison]::OrdinalIgnoreCase) -and
-                    ($null -eq $local:NameParts.Parent -or
-                        [string]::Equals([string]$_.IdentityProvider.Name, $local:NameParts.Parent, [System.StringComparison]::OrdinalIgnoreCase))
-                })
-            if ($local:Users.Count -gt 0) { break }
-        }
-        if (-not $local:Users)
-        {
-            throw "Unable to find user matching '$User'"
-        }
-        if ($local:Users.Count -ne 1)
-        {
-            throw "Found $($local:Users.Count) users matching '$User'"
-        }
-        $local:Users[0]
     }
-    else
-    {
-        Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "Users/$User"
-    }
+    # Login names take precedence over display names, within the requested provider.
+    Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:NameParts.Name `
+        -RelativeUrl "Users" -Field "Name","DisplayName" -Noun "user" -Nouns "users" @Qualifier
 }
 function Resolve-SafeguardUserId
 {
@@ -72,25 +50,17 @@ function Resolve-SafeguardUserId
         [Parameter(Mandatory=$false)]
         [switch]$Insecure,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$User
     )
 
     if (-not $PSBoundParameters.ContainsKey("ErrorAction")) { $ErrorActionPreference = "Stop" }
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
-    if ($User.Id -as [int])
-    {
-        $User = $User.Id
-    }
-
-    if (-not ($User -as [int]))
-    {
-        (Resolve-SafeguardUserObject -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $User).Id
-    }
-    else
-    {
-        $User
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $User
+    if ($null -ne $local:Id) { return $local:Id }
+    (Resolve-SafeguardUserObject -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $User).Id
 }
 
 <#

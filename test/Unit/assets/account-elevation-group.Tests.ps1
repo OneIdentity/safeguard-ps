@@ -37,7 +37,7 @@ Describe 'Account elevation groups validate the persisted parent' {
         Mock Invoke-SafeguardMethod { throw "Unexpected request: $Method $RelativeUrl" } -ModuleName assets
         Mock Invoke-SafeguardMethod { throw "Unexpected partition request: $Method $RelativeUrl" } -ModuleName assetpartitions
         Mock Invoke-SafeguardMethod {
-            [pscustomobject]@{ Id = 7 }
+            [pscustomobject]@{ Id = 7; Name = 'partition-a' }
         } -ModuleName assetpartitions -ParameterFilter {
             $Method -eq 'GET' -and $RelativeUrl -eq 'AssetPartitions' -and $Parameters.filter -eq "Name ieq 'partition-a'"
         }

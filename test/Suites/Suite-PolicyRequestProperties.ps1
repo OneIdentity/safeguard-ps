@@ -177,11 +177,11 @@
         Test-SgPsAssertThrows "Access request replacement rejects ambiguous session account names" {
             Set-SafeguardAccessPolicyAccessRequestProperty -Insecure $requestPolicyId -AccessRequestProperties $beforeErrors `
                 -SessionAccessAccounts $sharedAccountName
-        } -ExpectedMessage "policy accounts matching"
+        } -ExpectedMessage "policy accounts named '$sharedAccountName'"
         Test-SgPsAssertThrows "Access request replacement rejects an unknown session account" {
             Set-SafeguardAccessPolicyAccessRequestProperty -Insecure $requestPolicyId -AccessRequestProperties $beforeErrors `
                 -SessionAccessAccounts "$($Context.TestPrefix)_MissingAccount"
-        } -ExpectedMessage "Unable to find policy account matching"
+        } -ExpectedMessage "Unable to find policy account named '$($Context.TestPrefix)_MissingAccount'"
         Test-SgPsAssertThrows "Access request replacement rejects an unknown session account ID" {
             Set-SafeguardAccessPolicyAccessRequestProperty -Insecure $requestPolicyId -AccessRequestProperties $beforeErrors `
                 -SessionAccessAccounts ([int]::MaxValue)

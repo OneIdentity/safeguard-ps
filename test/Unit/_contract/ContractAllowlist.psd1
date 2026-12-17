@@ -15,9 +15,7 @@
 
     ManifestAlias = @{}
 
-    DuplicateFunction = @{
-        'Resolve-SafeguardAssetId' = 'sg-utilities.psm1 wraps the assets.psm1 resolver with a directory fallback under the same name; each caller depends on its import scope.'
-    }
+    DuplicateFunction = @{}
 
     # Verb-Safeguard* functions that are internal helpers. Resolve-Safeguard* helpers are
     # internal by convention and are not listed.

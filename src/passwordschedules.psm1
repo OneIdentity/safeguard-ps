@@ -18,6 +18,7 @@ function Resolve-SafeguardProfileItemId
         [ValidateSet("PasswordRule", "CheckSchedule", "ChangeSchedule", "Profile", IgnoreCase=$true)]
         [string]$ItemType,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$Item
     )
 
@@ -32,10 +33,9 @@ function Resolve-SafeguardProfileItemId
         "profile" { $local:ResourceName = "Profiles"; $local:ErrorResource = "password profile"; break }
     }
 
-    if ($Item.Id -as [int])
-    {
-        $Item = $Item.Id
-    }
+    Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
+    $local:Id = ConvertTo-ResolverId $Item
+    if ($null -eq $local:Id) { $local:Name = Assert-ResolverName $Item -Noun $local:ErrorResource }
 
     Import-Module -Name "$PSScriptRoot\assetpartitions.psm1" -Scope Local
     $AssetPartitionId = (Resolve-AssetPartitionIdFromSafeguardSession -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
@@ -51,44 +51,17 @@ function Resolve-SafeguardProfileItemId
         $local:ErrMsgSuffix = ""
     }
 
-    if (-not ($Item -as [int]))
+    if ($null -ne $local:Id)
     {
-        try
-        {
-            $local:ItemList = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                   -Parameters @{ filter = "Name ieq '$Item'"; fields = "Id" })
-        }
-        catch
-        {
-            Write-Verbose $_
-            Write-Verbose "Caught exception with ieq filter, trying with q parameter"
-            $local:ItemList = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                   -Parameters @{ q = $Item; fields = "Id" })
-        }
-        if (-not $local:ItemList)
-        {
-            throw "Unable to find $($local:ErrorResource) matching '$Item'$($local:ErrMsgSuffix)"
-        }
-        if ($local:ItemList.Count -ne 1)
-        {
-            throw "Found $($local:ItemList.Count) $($local:ErrorResource)s matching '$Item'$($local:ErrMsgSuffix)"
-        }
-        $local:ItemList[0].Id
+        if (-not $AssetPartitionId) { return $local:Id }
+        return (Confirm-ResolverIdInScope -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Id $local:Id `
+                    -RelativeUrl $local:RelPath -Filter "Id eq $($local:Id) and AssetPartitionId eq $AssetPartitionId" `
+                    -Noun $local:ErrorResource -Scope $local:ErrMsgSuffix)
     }
-    else
-    {
-        if ($AssetPartitionId)
-        {
-            # Make sure it actually exists
-            $local:ItemList = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core GET "$($local:RelPath)" `
-                                   -Parameters @{ filter = "Id eq $Item and AssetPartitionId eq $AssetPartitionId"; fields = "Id" })
-            if (-not $local:ItemList)
-            {
-                throw "Unable to find $($local:ErrorResource) matching '$Item'$($local:ErrMsgSuffix)"
-            }
-        }
-        $Item
-    }
+
+    (Find-ResolverMatch -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure -Name $local:Name `
+        -RelativeUrl $local:RelPath -Field "Name" -Fields "Id" -Noun $local:ErrorResource -Nouns "$($local:ErrorResource)s" `
+        -Scope $local:ErrMsgSuffix).Id
 }
 function Resolve-SafeguardAccountPasswordRuleId
 {
@@ -105,6 +78,7 @@ function Resolve-SafeguardAccountPasswordRuleId
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$AccountPasswordRule
     )
 
@@ -112,7 +86,7 @@ function Resolve-SafeguardAccountPasswordRuleId
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
     Resolve-SafeguardProfileItemId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
-        -AssetPartition $AssetPartition -AssetPartitionId $AssetPartition -ItemType "PasswordRule" -Item $AccountPasswordRule
+        -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -ItemType "PasswordRule" -Item $AccountPasswordRule
 }
 function Resolve-SafeguardPasswordCheckScheduleId
 {
@@ -129,6 +103,7 @@ function Resolve-SafeguardPasswordCheckScheduleId
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$PasswordCheckSchedule
     )
 
@@ -136,7 +111,7 @@ function Resolve-SafeguardPasswordCheckScheduleId
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
     Resolve-SafeguardProfileItemId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
-        -AssetPartition $AssetPartition -AssetPartitionId $AssetPartition -ItemType "CheckSchedule" -Item $PasswordCheckSchedule
+        -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -ItemType "CheckSchedule" -Item $PasswordCheckSchedule
 }
 function Resolve-SafeguardPasswordChangeScheduleId
 {
@@ -153,6 +128,7 @@ function Resolve-SafeguardPasswordChangeScheduleId
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$PasswordChangeSchedule
     )
 
@@ -160,7 +136,7 @@ function Resolve-SafeguardPasswordChangeScheduleId
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
     Resolve-SafeguardProfileItemId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
-        -AssetPartition $AssetPartition -AssetPartitionId $AssetPartition -ItemType "ChangeSchedule" -Item $PasswordChangeSchedule
+        -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -ItemType "ChangeSchedule" -Item $PasswordChangeSchedule
 }
 function Resolve-SafeguardPasswordProfileId
 {
@@ -177,6 +153,7 @@ function Resolve-SafeguardPasswordProfileId
         [Parameter(Mandatory=$false)]
         [int]$AssetPartitionId = $null,
         [Parameter(Mandatory=$true,Position=0)]
+        [AllowEmptyString()]
         [object]$PasswordProfile
     )
 
@@ -184,7 +161,7 @@ function Resolve-SafeguardPasswordProfileId
     if (-not $PSBoundParameters.ContainsKey("Verbose")) { $VerbosePreference = $PSCmdlet.GetVariableValue("VerbosePreference") }
 
     Resolve-SafeguardProfileItemId -Appliance $Appliance -AccessToken $AccessToken -Insecure:$Insecure `
-        -AssetPartition $AssetPartition -AssetPartitionId $AssetPartition -ItemType "Profile" -Item $PasswordProfile
+        -AssetPartition $AssetPartition -AssetPartitionId $AssetPartitionId -ItemType "Profile" -Item $PasswordProfile
 }
 function Get-SafeguardProfileItem
 {
