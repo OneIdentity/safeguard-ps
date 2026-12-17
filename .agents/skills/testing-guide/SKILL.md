@@ -32,6 +32,11 @@ Use `UnitTestHelpers.psm1` to import modules by checkout path, capture `Invoke-S
 calls with strict response routes, and save and restore fake session state. Register the Pester
 `Mock -ModuleName` in the test scope rather than the helper module. See `test/README.md` for an example.
 
+For table-driven Core request-shape coverage, dot-source `test/Unit/RequestShapeContract.ps1` with
+module and case data, as in `test/Unit/assetpartitions/request-shape.Tests.ps1`. List all expected
+requests in order and use API-shaped response fixtures. Assert the exact query and payload,
+including unrelated fields that must survive a read-modify-write.
+
 `test/Unit/_contract/` holds contract tests (`-Module _contract`) that statically check every export
 and `src/` file for manifest consistency, help, naming, boilerplate, `ConvertTo-Json -Depth 100`, and
 5.1-compatible ASCII source. `ContractTestHelpers.psm1` computes violations;

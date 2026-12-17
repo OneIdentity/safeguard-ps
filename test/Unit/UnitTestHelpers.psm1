@@ -52,7 +52,8 @@ function Invoke-SgPsUnitRequestMock {
         [Parameter(Mandatory)]
         [string]$RelativeUrl,
         [hashtable]$Parameters,
-        [object]$Body
+        [object]$Body,
+        [string]$JsonBody
     )
 
     $request = [pscustomobject]@{
@@ -61,6 +62,7 @@ function Invoke-SgPsUnitRequestMock {
         RelativeUrl = $RelativeUrl
         Parameters = $Parameters
         Body = $Body
+        JsonBody = $JsonBody
     }
     $RequestMock.Requests.Add($request)
 

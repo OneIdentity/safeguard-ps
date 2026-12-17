@@ -175,12 +175,19 @@ BeforeEach {
 ```
 
 Routes use the key `Service Method RelativeUrl`. Each route script block receives a request object
-with `Service`, `Method`, `RelativeUrl`, `Parameters`, and `Body`. The mock appends it to `.Requests`
+with `Service`, `Method`, `RelativeUrl`, `Parameters`, `Body`, and `JsonBody`. The mock appends it to `.Requests`
 before responding or throwing for an unexpected request. A route that outputs nothing does not
 match the appliance for empty collections: `Invoke-SafeguardMethod` emits an empty JSON array as
 one empty-array object, so return `, @()` to model it. To fake an appliance session, pair
 `Save-SgPsUnitSession` and `Restore-SgPsUnitSession` in setup and cleanup. Use `Set-SgPsUnitSession`
 for synthetic defaults, or pass `-Session` with a custom hashtable or `$null`.
+
+For table-driven Core request tests, dot-source `test/Unit/RequestShapeContract.ps1` in a `Describe`
+with `Modules` and `Cases` data. A case names the invocation and lists its expected requests in order,
+including prerequisite reads and responses. The contract checks the service, method, relative URL,
+query and exact JSON shape (including raw JSON sent via `-JsonBody`). Use Swagger for the expected
+request and include fields that must survive read-modify-write updates in both the read fixture and
+the expected write body.
 
 ## Live policy and welcome wizard validation
 
