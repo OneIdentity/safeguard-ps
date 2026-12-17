@@ -522,7 +522,7 @@
         Test-SgPsAssertThrows "Get-SafeguardAssetAccount rejects an account ID from another partition" {
             $null = Get-SafeguardAssetAccount -Insecure -AccountToGet $Context.SuiteData["AccountId"] `
                 -AssetPartitionId $partitionId
-        } -ExpectedMessage "Unable to find account matching"
+        } -ExpectedMessage "Unable to find account with Id '$($Context.SuiteData["AccountId"])' in asset partition (Id=$partitionId)"
         Test-SgPsAssertThrows "Get-SafeguardAssetAccount rejects an account ID outside the current partition" {
             Enter-SafeguardAssetPartition -Insecure $partitionId
             try {
@@ -530,7 +530,7 @@
             } finally {
                 Exit-SafeguardAssetPartition
             }
-        } -ExpectedMessage "Unable to find account matching"
+        } -ExpectedMessage "Unable to find account with Id '$($Context.SuiteData["AccountId"])' in asset partition (Id=$partitionId)"
 
         $initialGroups = @("Target Operators", "Target Auditors")
         $unrelatedProperties = @("Id", "Name", "Description", "DomainName", "Asset",
@@ -620,7 +620,7 @@
             Test-SgPsAssertThrows "$command propagates account-name lookup failures" {
                 $arguments[$selector] = "${scopedAccountName}_Missing"
                 $null = & $command @arguments
-            } -ExpectedMessage "Unable to find account matching"
+            } -ExpectedMessage "Unable to find account named '${scopedAccountName}_Missing'"
             Test-SgPsAssertThrows "$command propagates account-ID API failures" {
                 $arguments[$selector] = [int]::MaxValue
                 $null = & $command @arguments
@@ -628,7 +628,7 @@
             Test-SgPsAssertThrows "$command rejects an account in a different partition" {
                 $arguments[$selector] = $scopedAccountId
                 $null = & $command @arguments -AssetPartitionId -1
-            } -ExpectedMessage "Unable to find account matching"
+            } -ExpectedMessage "Unable to find account with Id '$scopedAccountId' in asset partition (Id=-1)"
             Test-SgPsAssertThrows "$command propagates authentication failures" {
                 $arguments[$selector] = $scopedAccountId
                 $null = & $command @arguments -Appliance $Context.Appliance -AccessToken "invalid-test-token"

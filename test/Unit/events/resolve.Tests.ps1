@@ -93,6 +93,16 @@ Describe 'Event resolvers' {
             }
             { Resolve-Event 'zzz' } | Should -Throw "Unable to find event matching 'zzz'..."
         }
+
+        It 'reports no match when the description search returns an empty array' {
+            # Invoke-SafeguardMethod emits an empty JSON array as one empty-array object.
+            $script:RequestMock = New-SgPsUnitRequestMock @{
+                'Core GET Events/zzz' = { throw 'Not found' }
+                'Core GET Events' = { param($Request) if ($Request.Parameters.filter) { , @() } else { & $script:Catalog } }
+            }
+            { Resolve-Event 'zzz' } | Should -Throw "Unable to find event matching 'zzz'..."
+            @($script:RequestMock.Requests.RelativeUrl) | Should -Not -Contain 'Events/'
+        }
     }
 
     Context 'Resolve-SubscriptionEvent' {

@@ -567,8 +567,8 @@
         }
         foreach ($invalidReference in @(
             @{ Label = "unknown asset"; Parameters = @{ RdpApplicationHostAsset = "$($names.Host)_Missing" }; Message = "Unable to find policy asset matching" }
-            @{ Label = "unknown account"; Parameters = @{ RdpApplicationHostAccount = "$($names.Account)_Missing" }; Message = "Unable to find policy account matching" }
-            @{ Label = "ambiguous account"; Parameters = @{ RdpApplicationHostAccount = $names.Shared }; Message = "policy accounts matching" }
+            @{ Label = "unknown account"; Parameters = @{ RdpApplicationHostAccount = "$($names.Account)_Missing" }; Message = "Unable to find policy account named '$($names.Account)_Missing'" }
+            @{ Label = "ambiguous account"; Parameters = @{ RdpApplicationHostAccount = $names.Shared }; Message = "policy accounts named '$($names.Shared)'" }
             @{ Label = "malformed qualified account"; Parameters = @{ RdpApplicationHostAccount = "host\account\extra" }; Message = "asset\account" }
             @{ Label = "null host"; Parameters = @{ RdpApplicationHostAsset = $null }; Message = "null or empty" }
             @{ Label = "empty account"; Parameters = @{ RdpApplicationHostAccount = "" }; Message = "null or empty" }

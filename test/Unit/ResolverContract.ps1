@@ -75,14 +75,18 @@ else
         @{ Label = "' -2 '"; Value = ' -2 '; Expected = -2 }
         @{ Label = "'0'"; Value = '0'; Expected = 0 }
     ) {
-        $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $($IdScope.Path)" = { [pscustomobject]@{ Id = 1 } } }
+        $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $($IdScope.Path)" = { param($Request) [pscustomobject]@{ Id = [int](($Request.Parameters.filter -split ' ')[2]) } } }
         & $script:Call $Value | Should -Be $Expected
         @($script:RequestMock.Requests.RelativeUrl) | Should -Be @($IdScope.Path)
         $script:RequestMock.Requests[0].Parameters.filter | Should -BeExactly ($IdScope.Filter -f $Expected)
     }
 
-    It 'reports an ID outside the scope' {
-        $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $($IdScope.Path)" = { } }
+    It 'reports an ID outside the scope when the response is <Shape>' -TestCases @(
+        @{ Shape = 'empty'; Response = { } }
+        # Invoke-SafeguardMethod emits an empty JSON array as one empty-array object.
+        @{ Shape = 'an empty array'; Response = { , @() } }
+    ) {
+        $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $($IdScope.Path)" = $Response }
         $idScopeText = if ($IdScope.ContainsKey('Scope')) { $IdScope.Scope } else { $Scope }
         $thrown = { & $script:Call 7 } |
             Should -Throw ([WildcardPattern]::Escape("Unable to find $Noun with Id '7'$idScopeText")) -PassThru
@@ -115,6 +119,15 @@ It 'escapes the name and returns only the exact match from a single unwrapped re
         $returned = @($parameters.fields -split ',')
         foreach ($required in @($Fields) + $script:IdPath) { $returned | Should -Contain $required }
     }
+}
+
+It 'reports no match when every field returns an empty array' {
+    # Invoke-SafeguardMethod emits an empty JSON array as one empty-array object.
+    $script:RequestMock = New-SgPsUnitRequestMock @{ "Core GET $Path" = { , @() } }
+    $thrown = { & $script:Call $script:Given } |
+        Should -Throw ([WildcardPattern]::Escape("Unable to find $Noun $($script:VerbText) '$($script:Name)'$Scope")) -PassThru
+    $thrown.Exception | Should -BeOfType ([System.Management.Automation.ItemNotFoundException])
+    $script:RequestMock.Requests.Count | Should -Be $Fields.Count
 }
 
 It 'queries each field in order and reports no exact match' {

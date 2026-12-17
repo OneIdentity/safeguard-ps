@@ -76,7 +76,7 @@
         } -ExpectedMessage "Access policy name '$($names['Rich'])' is ambiguous"
         Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an ambiguous account name" {
             Set-SafeguardAccessPolicyScopeItem -Insecure $richId -ScopeAccounts $Context.SuiteData["TestAccount"]
-        } -ExpectedMessage "Found 2 policy accounts matching"
+        } -ExpectedMessage "Found 2 policy accounts named '$($Context.SuiteData["TestAccount"])'"
         Test-SgPsAssertThrows "Set-SafeguardAccessPolicyScopeItem rejects an unknown policy" {
             Set-SafeguardAccessPolicyScopeItem -Insecure "$($Context.TestPrefix)_MissingPolicy" -Clear
         } -ExpectedMessage "Unable to find access policy named '$($Context.TestPrefix)_MissingPolicy'"

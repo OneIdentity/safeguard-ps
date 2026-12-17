@@ -371,7 +371,9 @@ function Confirm-ResolverIdInScope
     {
         $local:Items = @(& $local:Get $AccessToken $Appliance $Insecure.IsPresent $RelativeUrl $local:Parameters)
     }
-    if (@($local:Items | Where-Object { $null -ne $_ }).Count -eq 0)
+    # An empty JSON array can arrive as a single empty-array object, so flatten before matching.
+    $local:Found = @($local:Items | ForEach-Object { $_ } | Where-Object { $null -ne $_ -and (ConvertTo-ResolverId $_) -eq $Id })
+    if ($local:Found.Count -eq 0)
     {
         throw (New-Object System.Management.Automation.ItemNotFoundException "Unable to find $Noun with Id '$Id'$Scope")
     }

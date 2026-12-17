@@ -55,7 +55,8 @@ function Resolve-Event
                 }
             }
 
-            $local:Events = @($local:Events | Sort-Object -Property Name)
+            # An empty JSON array can arrive as a single empty-array object, so flatten before sorting.
+            $local:Events = @($local:Events | ForEach-Object { $_ } | Sort-Object -Property Name)
 
             if (($local:Events).Count -eq 0)
             {
