@@ -38,8 +38,10 @@
         }
         Test-SgPsAssert "Maintenance config has scheduling timestamps" {
             $config = Get-SafeguardAuditLogMaintenanceConfig -Insecure
-            $null -ne $config.NextScheduledMaintenance -and
-                $null -ne $config.LastScheduledMaintenance
+                # LastScheduledMaintenance stays null until maintenance has run once, as on a new appliance.
+                $last = $config.LastScheduledMaintenance
+                $null -ne $config.NextScheduledMaintenance -and $config.PSObject.Properties.Name -contains "LastScheduledMaintenance" -and
+                    ($null -eq $last -or $null -ne ($last -as [datetime]))
         }
 
         # --- Set-SafeguardAuditLogMaintenanceConfig tests ---

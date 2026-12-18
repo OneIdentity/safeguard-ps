@@ -336,7 +336,9 @@ Each suite file returns a hashtable with `Setup`, `Execute`, and `Cleanup` scrip
 ```
 
 **Lifecycle rules:**
-- Setup failure → Execute is skipped, Cleanup still runs
+- Setup failure → Execute is skipped, Cleanup still runs. The suite records one `Suite Setup`
+  failure, and the report's `NotRun` column (`TotalNotRun` in the JSON summary) counts the
+  `Test-SgPsAssert*` call sites in Execute that did not run; loops count once, so it is a lower bound
 - Each test assertion is recorded individually (pass/fail/skip)
 - Registered cleanup actions execute in LIFO order after Cleanup
 - All cleanup errors are caught and logged, never propagated
