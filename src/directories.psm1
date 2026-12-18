@@ -792,7 +792,8 @@ An integer containing the ID of the directory identity provider to synchronize o
 When this switch is specified, a full synchronization is performed instead of a delta sync.
 
 .PARAMETER ExtendedLogging
-Generate debug task log for the directory synchronization action.
+Not supported for directory identity provider synchronization.  Safeguard ignores this
+setting, so it is not sent and a warning is written instead.
 
 .INPUTS
 None.
@@ -830,7 +831,11 @@ function Sync-SafeguardDirectoryIdentityProvider
     $local:IdpId = (Resolve-SafeguardDirectoryIdentityProviderId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $DirectoryToSync)
     $Parameters = @{}
     if ($FullSync) { $Parameters.fullSync = $true }
-    if ($ExtendedLogging) { $Parameters.extendedLogging = $true }
+    if ($ExtendedLogging)
+    {
+        # The IdentityProviders Synchronize action has no extendedLogging option, so the server discards it.
+        Write-Warning "Extended logging is not supported for directory identity provider synchronization and will be ignored."
+    }
     Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core `
         POST "IdentityProviders/$($local:IdpId)/Synchronize" -LongRunningTask -Parameters $Parameters
 }

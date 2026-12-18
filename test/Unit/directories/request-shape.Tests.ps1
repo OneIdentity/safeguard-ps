@@ -123,9 +123,9 @@ Describe 'Directory request shape' -ForEach @(@{
             Requests = @(@{ Route = 'POST IdentityProviders/9/Synchronize'; Query = @{ fullSync = $true } })
         }
         @{
-            Case = 'Sync-SafeguardDirectoryIdentityProvider sends extendedLogging only when the switch is set'
-            Invoke = { Sync-SafeguardDirectoryIdentityProvider 9 -ExtendedLogging }
-            Requests = @(@{ Route = 'POST IdentityProviders/9/Synchronize'; Query = @{ extendedLogging = $true } })
+            Case = 'Sync-SafeguardDirectoryIdentityProvider does not send the unsupported extendedLogging option'
+            Invoke = { Sync-SafeguardDirectoryIdentityProvider 9 -FullSync -ExtendedLogging -WarningAction SilentlyContinue }
+            Requests = @(@{ Route = 'POST IdentityProviders/9/Synchronize'; Query = @{ fullSync = $true } })
         }
         @{
             Case = 'Sync-SafeguardDirectoryIdentityProvider sends no query options by default'
