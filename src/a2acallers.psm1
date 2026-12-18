@@ -1041,13 +1041,14 @@ A string containing the name of the account to request.
 An integer containing the ID of the account to request
 
 .PARAMETER AccessRequestType
-A string containing the type of access request to make.
+A string containing the type of access request to make. Omit to use the appliance default.
 
 .PARAMETER Emergency
 Whether the access request is an emergency.
 
 .PARAMETER ReasonCode
 An integer containing the reason code ID or a string containing the name.
+The appliance resolves names through the A2A request without a bearer session.
 
 .PARAMETER ReasonComment
 A string containing the reason comment for the access request.
@@ -1176,7 +1177,6 @@ function New-SafeguardA2aAccessRequest
         $local:Body = @{
             ForUser = $ForUserName;
             AssetName = $AssetToUse;
-            AccessRequestType = "$AccessRequestType"
         }
         if ($AccountToUse) { $local:Body["AccountName"] = $AccountToUse }
     }
@@ -1185,19 +1185,26 @@ function New-SafeguardA2aAccessRequest
         $local:Body = @{
             ForUserId = $ForUserId;
             AssetId = $AssetIdToUse;
-            AccessRequestType = "$AccessRequestType"
         }
         if ($AccountIdToUse) { $local:Body["AccountId"] = $AccountIdToUse }
     }
 
+    if ($PSBoundParameters.ContainsKey("AccessRequestType")) { $local:Body["AccessRequestType"] = $AccessRequestType }
     if ($ForProviderName) {$local:Body["ForProvider"] = $ForProviderName }
 
     if ($Emergency) { $local:Body["IsEmergency"] = $true }
     if ($ReasonCode)
     {
         Import-Module -Name "$PSScriptRoot\sg-utilities.psm1" -Scope Local
-        $local:ReasonCodeId = (Resolve-ReasonCodeId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $ReasonCode)
-        $local:Body["ReasonCodeId"] = $local:ReasonCodeId
+        $local:ReasonCodeId = ConvertTo-ResolverId $ReasonCode
+        if ($null -ne $local:ReasonCodeId)
+        {
+            $local:Body["ReasonCodeId"] = $local:ReasonCodeId
+        }
+        else
+        {
+            $local:Body["ReasonCode"] = Assert-ResolverName $ReasonCode -Noun "reason code"
+        }
     }
     if ($ReasonComment) { $local:Body["ReasonComment"] = $ReasonComment }
     if ($TicketNumber) { $local:Body["TicketNumber"] = $TicketNumber }

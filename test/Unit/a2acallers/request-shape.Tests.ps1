@@ -38,6 +38,9 @@ AfterAll {
 
 Describe 'A2A caller request shape' {
     BeforeEach {
+        $script:SavedSession = Save-SgPsUnitSession
+        Set-SgPsUnitSession -Session $null
+        Mock Invoke-SafeguardMethod -ModuleName sg-utilities { throw "Unexpected Core request: $Method $RelativeUrl" }
         $script:Requests = @()
         Mock Invoke-RestMethod -ModuleName a2acallers {
             $script:Requests += [pscustomobject]@{
@@ -49,6 +52,10 @@ Describe 'A2A caller request shape' {
                 CertificateThumbprint = if ($Certificate) { $Certificate.Thumbprint } else { $null }
             }
         }
+    }
+
+    AfterEach {
+        Restore-SgPsUnitSession $script:SavedSession
     }
 
     It '<Case>' -ForEach @(
@@ -113,6 +120,34 @@ Describe 'A2A caller request shape' {
             }
         }
         @{
+            Case = 'New-SafeguardA2aAccessRequest sends a reason code name without a Core session'
+            Invoke = {
+                New-SafeguardA2aAccessRequest 'sg.test' 'broker-key' -Thumbprint 'ABC123' 'jdoe' 'linux1' 'root' Password -ReasonCode 'Scheduled Maintenance'
+            }
+            Method = 'POST'; Url = 'https://sg.test/service/a2a/v4/AccessRequests'; Mode = 'Thumbprint'; ApiKey = 'broker-key'
+            Body = @{ ForUser = 'jdoe'; AssetName = 'linux1'; AccountName = 'root'; AccessRequestType = 'Password'; ReasonCode = 'Scheduled Maintenance' }
+        }
+        @{
+            Case = 'New-SafeguardA2aAccessRequest sends a numeric reason code string as an ID'
+            Invoke = {
+                New-SafeguardA2aAccessRequest 'sg.test' 'broker-key' -Thumbprint 'ABC123' 'jdoe' 'linux1' 'root' Password -ReasonCode '004'
+            }
+            Method = 'POST'; Url = 'https://sg.test/service/a2a/v4/AccessRequests'; Mode = 'Thumbprint'; ApiKey = 'broker-key'
+            Body = @{ ForUser = 'jdoe'; AssetName = 'linux1'; AccountName = 'root'; AccessRequestType = 'Password'; ReasonCodeId = 4 }
+        }
+        @{
+            Case = 'New-SafeguardA2aAccessRequest leaves the request type to the appliance when omitted by name'
+            Invoke = { New-SafeguardA2aAccessRequest 'sg.test' 'broker-key' -Thumbprint 'ABC123' 'jdoe' 'linux1' 'root' }
+            Method = 'POST'; Url = 'https://sg.test/service/a2a/v4/AccessRequests'; Mode = 'Thumbprint'; ApiKey = 'broker-key'
+            Body = @{ ForUser = 'jdoe'; AssetName = 'linux1'; AccountName = 'root' }
+        }
+        @{
+            Case = 'New-SafeguardA2aAccessRequest leaves the request type to the appliance when omitted by ID'
+            Invoke = { New-SafeguardA2aAccessRequest 'sg.test' 'broker-key' -Thumbprint 'ABC123' -ForUserId 17 -AssetIdToUse 11 -AccountIdToUse 21 }
+            Method = 'POST'; Url = 'https://sg.test/service/a2a/v4/AccessRequests'; Mode = 'Thumbprint'; ApiKey = 'broker-key'
+            Body = @{ ForUserId = 17; AssetId = 11; AccountId = 21 }
+        }
+        @{
             Case = 'New-SafeguardA2aAccessRequest maps the RDP application aliases'
             Invoke = { New-SafeguardA2aAccessRequest 'sg.test' 'broker-key' -Thumbprint 'ABC123' -ForUserId 17 -AssetIdToUse 11 -AccessRequestType RDPApp }
             Method = 'POST'; Url = 'https://sg.test/service/a2a/v4/AccessRequests'; Mode = 'Thumbprint'; ApiKey = 'broker-key'
@@ -121,6 +156,7 @@ Describe 'A2A caller request shape' {
     ) {
         & $Invoke | Out-Null
 
+        Should -Invoke Invoke-SafeguardMethod -ModuleName sg-utilities -Exactly -Times 0
         $script:Requests.Count | Should -Be 1
         $request = $script:Requests[0]
         $request.Method | Should -Be $Method

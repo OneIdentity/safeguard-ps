@@ -1387,12 +1387,13 @@ function Add-SafeguardUserLinkedAccount
     }
     $local:UserId = (Get-SafeguardUser -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $UserToSet).Id
 
-    $local:LinkedAccounts = (Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core `
-        GET "Users/$local:UserId/LinkedPolicyAccounts")
+    # Flatten the empty-array response and keep a single linked account in an array.
+    $local:LinkedAccounts = @(Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core `
+        GET "Users/$local:UserId/LinkedPolicyAccounts" | ForEach-Object { $_ })
 
     $local:LinkedAccounts += $local:PolicyAccount[0]
 
-     Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core `
+    Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core `
         PUT "Users/$local:UserId/LinkedPolicyAccounts" -Body $local:LinkedAccounts
 }
 
