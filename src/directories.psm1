@@ -531,34 +531,33 @@ function New-SafeguardDirectoryIdentityProvider
 
     if ($PSCmdlet.ParameterSetName -eq "Ldap")
     {
+        $local:ConnectionProperties = @{
+            UseSslEncryption = $true;
+            VerifySslCertificate = $true;
+            ServiceAccountDistinguishedName = $ServiceAccountDistinguishedName;
+            ServiceAccountPassword = [System.Net.NetworkCredential]::new("", $ServiceAccountPassword).Password
+        }
+        if ($PSBoundParameters.ContainsKey("Port"))
+        {
+            $local:ConnectionProperties.Port = $Port
+        }
+        if ($NoSslEncryption)
+        {
+            $local:ConnectionProperties.UseSslEncryption = $false
+            $local:ConnectionProperties.VerifySslCertificate = $false
+        }
+        if ($DoNotVerifyServerSslCertificate)
+        {
+            $local:ConnectionProperties.VerifySslCertificate = $false
+        }
+        # The top-level IdentityProvider NetworkAddress is read-only; LDAP servers are given as domain controllers.
         $local:Body = @{
             Name = $DisplayName;
             TypeReferenceName = "Ldap";
             DirectoryProperties = @{
-                ConnectionProperties = @{
-                    UseSslEncryption = $true;
-                    VerifySslCertificate = $true;
-                    ServiceAccountDistinguishedName = $ServiceAccountDistinguishedName;
-                    ServiceAccountPassword = [System.Net.NetworkCredential]::new("", $ServiceAccountPassword).Password
-                }
+                DomainControllers = @(@{ NetworkAddress = $NetworkAddress });
+                ConnectionProperties = $local:ConnectionProperties
             }
-        }
-        if ($PSBoundParameters.ContainsKey("NetworkAddress"))
-        {
-            $local:Body.ConnectionProperties.NetworkAddress = $NetworkAddress
-        }
-        if ($PSBoundParameters.ContainsKey("Port"))
-        {
-            $local:Body.ConnectionProperties.Port = $Port
-        }
-        if ($NoSslEncryption)
-        {
-            $local:Body.ConnectionProperties.UseSslEncryption = $false
-            $local:Body.ConnectionProperties.VerifySslCertificate = $false
-        }
-        if ($DoNotVerifyServerSslCertificate)
-        {
-            $local:Body.ConnectionProperties.VerifySslCertificate = $false
         }
     }
     else

@@ -1352,10 +1352,12 @@ A string containing the LDAP distinguished name of a service account.  This is u
 creating LDAP directories.
 
 .PARAMETER UseSslEncryption
-Whether or not to use SSL encryption for LDAP directory.
+Whether or not to use SSL encryption for LDAP directory.  Passing $false also turns off
+server SSL certificate verification.  When omitted, the current setting is unchanged.
 
 .PARAMETER VerifyServerSslCertificate
-Whether or not to verify Server SSL certificate of LDAP directory.
+Whether or not to verify Server SSL certificate of LDAP directory.  When omitted, the
+current setting is unchanged.
 
 .PARAMETER PrivilegeElevationCommand
 A string containing the privilege elevation command, ex. sudo.
@@ -1535,9 +1537,8 @@ function Edit-SafeguardAsset
             if ($PSBoundParameters.ContainsKey("ServiceAccountDistinguishedName")) { $AssetObject.ConnectionProperties.ServiceAccountDistinguishedName = $ServiceAccountDistinguishedName }
             if ($PSBoundParameters.ContainsKey("UseSslEncryption")) { $AssetObject.ConnectionProperties.UseSslEncryption = $UseSslEncryption }
             if ($PSBoundParameters.ContainsKey("VerifyServerSslCertificate")) { $AssetObject.ConnectionProperties.VerifySslCertificate = $VerifyServerSslCertificate }
-            if (-not $UseSslEncryption)
+            if ($PSBoundParameters.ContainsKey("UseSslEncryption") -and -not $UseSslEncryption)
             {
-                $AssetObject.ConnectionProperties.UseSslEncryption = $false
                 $AssetObject.ConnectionProperties.VerifySslCertificate = $false
             }
 
@@ -1545,7 +1546,7 @@ function Edit-SafeguardAsset
             {
                 $AssetObject.ConnectionProperties.ServiceAccountPassword = [System.Net.NetworkCredential]::new("", $ServiceAccountPassword).Password
             }
-            if ($PSBoundParameters.ContainsKey("ServiceAccountSecretKey")) { AssetObject.ConnectionProperties.ServiceAccountSecretKey = $ServiceAccountSecretKey }
+            if ($PSBoundParameters.ContainsKey("ServiceAccountSecretKey")) { $AssetObject.ConnectionProperties.SecretKey = $ServiceAccountSecretKey }
 
             # Body
             if ($PSBoundParameters.ContainsKey("DisplayName")) { $AssetObject.Name = $DisplayName }
@@ -4360,8 +4361,8 @@ function Import-SafeguardAssetAccountSshKey
 
             if(![string]::IsNullOrEmpty($local:SshKey.Passphrase))
             {
-                $local:NewSecurePassphrase = $local:SshKey.Passphrase | ConvertTo-SecureString -AsPlainText -Force
-                $local:Args.Add("Passphrase", $local:NewSecurePassphrase)
+                # Set-SafeguardAssetAccountSshKey takes the passphrase as a plain string.
+                $local:Args.Add("Passphrase", $local:SshKey.Passphrase)
             }
 
 
