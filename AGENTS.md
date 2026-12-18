@@ -75,7 +75,7 @@ Unit tests in `test/Unit/<module>/` use Pester 5.8.0 and run offline against `sr
 PowerShell 5.1 or PowerShell 7. Use `test/Invoke-SafeguardPsUnitTests.ps1` for discovery,
 Pester setup, and reports; add `-Module <module>` to target one or more module folders.
 Use `-ChangedSince <gitref>` to select affected unit tests from committed changes.
-For table-driven Core request-shape tests, use `test/Unit/RequestShapeContract.ps1` with explicit
+For table-driven request-shape tests, use `test/Unit/RequestShapeContract.ps1` with explicit
 request sequences and API-shaped response fixtures. See `test/README.md`.
 
 Contract tests in `test/Unit/_contract/` enforce the code conventions below (manifest exports, help,

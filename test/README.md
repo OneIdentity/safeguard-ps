@@ -182,12 +182,23 @@ one empty-array object, so return `, @()` to model it. To fake an appliance sess
 `Save-SgPsUnitSession` and `Restore-SgPsUnitSession` in setup and cleanup. Use `Set-SgPsUnitSession`
 for synthetic defaults, or pass `-Session` with a custom hashtable or `$null`.
 
-For table-driven Core request tests, dot-source `test/Unit/RequestShapeContract.ps1` in a `Describe`
+For table-driven request tests, dot-source `test/Unit/RequestShapeContract.ps1` in a `Describe`
 with `Modules` and `Cases` data. A case names the invocation and lists its expected requests in order,
 including prerequisite reads and responses. The contract checks the service, method, relative URL,
 query and exact JSON shape (including raw JSON sent via `-JsonBody`). Use Swagger for the expected
 request and include fields that must survive read-modify-write updates in both the read fixture and
 the expected write body.
+
+- `Service` on a request defaults to `Core`; set it for `Appliance` or `Notification` calls.
+- `JsonShape` compares raw `-JsonBody` text by structure instead of exact text, for JSON built
+  without `-Compress`, whose whitespace differs between PowerShell 5.1 and 7.
+- A `Response` of `@()` is returned as one empty-array object, as `Invoke-SafeguardMethod` does.
+- `ManifestModules` lists modules to mock that must not be imported from their `.psm1` file: the
+  root `safeguard-ps` module, or `certificates`, whose standalone import leaves aliases that break
+  later manifest reloads. With `Modules = @()`, only the manifest is imported.
+
+Caller cmdlets in `a2acallers` call `Invoke-RestMethod` with a client certificate rather than
+`Invoke-SafeguardMethod`, so `test/Unit/a2acallers/request-shape.Tests.ps1` mocks that boundary directly.
 
 ## Live policy and welcome wizard validation
 
