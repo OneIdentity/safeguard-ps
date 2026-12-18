@@ -122,6 +122,17 @@
         $data = $Context.SuiteData
         $requester = @{ Appliance = $Context.Appliance; AccessToken = $data["RequesterToken"]; Insecure = $true }
 
+        Test-SgPsAssert "Adding a second linked account preserves the first" {
+            $first, $second = $data["DirectoryAccounts"]
+            try {
+                Add-SafeguardUserLinkedAccount -Insecure $data["RequesterId"] $data["DirectoryId"] $second.Id | Out-Null
+                $linked = @(Get-SafeguardUserLinkedAccount -Insecure $data["RequesterId"] | ForEach-Object { $_ })
+                $linked.Count -eq 2 -and $linked.Id -contains $first.Id -and $linked.Id -contains $second.Id
+            } finally {
+                Remove-SafeguardUserLinkedAccount -Insecure $data["RequesterId"] $data["DirectoryId"] $second.Id | Out-Null
+            }
+        }
+
         function New-ScopingPolicy([string]$Type) {
             $policy = Add-SafeguardAccessPolicy -Insecure -Entitlement $data["EntitlementId"] `
                 -Name "$($data['PolicyNamePrefix'])_$Type" -AccessRequestType $Type `

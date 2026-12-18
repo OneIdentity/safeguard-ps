@@ -1670,13 +1670,13 @@ function Start-SafeguardAccessRequestSession
     switch ($local:AccessRequest.AccessRequestType)
     {
         "Ssh" {
-            & ssh (Get-SafeguardAccessRequestSshUrl $RequestId)
+            & ssh (Get-SafeguardAccessRequestSshUrl -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RequestId)
             break
         }
         "RemoteDesktop" {
             $local:OutFile = "$(Join-Path $([System.IO.Path]::GetTempPath()) "$($local:AccessRequest.Id).rdp")"
             Write-Verbose "RDP file location: $($local:OutFile)"
-            & (Get-SafeguardAccessRequestRdpFile $RequestId -OutFile $local:OutFile)
+            & (Get-SafeguardAccessRequestRdpFile -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $RequestId -OutFile $local:OutFile)
             break
         }
         "Password" {

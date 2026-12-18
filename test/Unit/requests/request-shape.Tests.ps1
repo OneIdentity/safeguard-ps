@@ -2,6 +2,7 @@
 #Requires -Modules @{ ModuleName='Pester'; RequiredVersion='5.8.0' }
 
 $requestId = '8518-1-18B1694CF1C0-0026'
+$launchReadQuery = @{ fields = 'Id,AccessRequestType,State,TicketNumber,IsEmergency,AssetId,AssetName,AssetNetworkAddress,AccountId,AccountDomainName,AccountName' }
 function New-CloseCase {
     param([string]$Case, [string]$State, [int]$RequesterId, [string[]]$AdminRoles, [string]$Action)
     $requests = @(
@@ -125,6 +126,41 @@ Describe 'Access request shape' -ForEach @(@{
             Case = 'Get-SafeguardAccessRequestRdpFile initializes a session'
             Invoke = { Get-SafeguardAccessRequestRdpFile '8518-1-18B1694CF1C0-0026' -OutFile (Join-Path $TestDrive 'request.rdp') }
             Requests = @(@{ Route = "POST AccessRequests/$requestId/InitializeSession"; Response = @{ RdpConnectionFile = 'full address:s:x' } })
+        }
+        @{
+            Case = 'Start-SafeguardAccessRequestSession uses the explicit connection for SSH'
+            Invoke = {
+                # Shadow the client without requiring OpenSSH to be installed.
+                InModuleScope requests { function script:ssh {} }
+                try {
+                    Start-SafeguardAccessRequestSession '8518-1-18B1694CF1C0-0026' -Appliance 'other.sg.test' -AccessToken 'other-token' -Insecure
+                    Should -Invoke Invoke-SafeguardMethod -ModuleName requests -Exactly -Times 2 -ParameterFilter {
+                        $Appliance -eq 'other.sg.test' -and $AccessToken -eq 'other-token' -and $Insecure
+                    }
+                } finally {
+                    InModuleScope requests { Remove-Item Function:\script:ssh }
+                }
+            }
+            Requests = @(
+                @{ Route = "GET AccessRequests/$requestId"; Query = $launchReadQuery; Response = @{ Id = $requestId; AccessRequestType = 'Ssh' } }
+                @{ Route = "POST AccessRequests/$requestId/InitializeSession"; Response = @{ SshConnectionString = 'ssh'; ConnectionUri = 'ssh://x' } }
+            )
+        }
+        @{
+            Case = 'Start-SafeguardAccessRequestSession uses the explicit connection for RDP'
+            Invoke = {
+                Mock Out-File -ModuleName requests -RemoveParameterType Encoding {}
+                # The RDP path is invoked with &, which can run a no-op script block instead.
+                Mock Resolve-Path -ModuleName requests { [pscustomobject]@{ Path = {} } }
+                Start-SafeguardAccessRequestSession '8518-1-18B1694CF1C0-0026' -Appliance 'other.sg.test' -AccessToken 'other-token' -Insecure
+                Should -Invoke Invoke-SafeguardMethod -ModuleName requests -Exactly -Times 2 -ParameterFilter {
+                    $Appliance -eq 'other.sg.test' -and $AccessToken -eq 'other-token' -and $Insecure
+                }
+            }
+            Requests = @(
+                @{ Route = "GET AccessRequests/$requestId"; Query = $launchReadQuery; Response = @{ Id = $requestId; AccessRequestType = 'RemoteDesktop' } }
+                @{ Route = "POST AccessRequests/$requestId/InitializeSession"; Response = @{ RdpConnectionFile = 'full address:s:x' } }
+            )
         }
         @{
             Case = 'Start-SafeguardAccessRequestWebSession initializes a session and opens the SRA URL'

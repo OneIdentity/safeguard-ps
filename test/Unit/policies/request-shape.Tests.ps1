@@ -27,6 +27,16 @@ Describe 'Policy request shape' -ForEach @(@{
             )
         }
         @{
+            Case = 'Add-SafeguardUserLinkedAccount appends to one existing linked account'
+            Invoke = { Add-SafeguardUserLinkedAccount 17 50 77 }
+            Requests = @(
+                $policyAccountRead
+                $userRead
+                @{ Route = 'GET Users/17/LinkedPolicyAccounts'; Response = @($otherAccount) }
+                @{ Route = 'PUT Users/17/LinkedPolicyAccounts'; Body = @($otherAccount, $policyAccount) }
+            )
+        }
+        @{
             Case = 'Add-SafeguardUserLinkedAccount appends to two existing linked accounts'
             Invoke = { Add-SafeguardUserLinkedAccount 17 50 77 }
             Requests = @(
