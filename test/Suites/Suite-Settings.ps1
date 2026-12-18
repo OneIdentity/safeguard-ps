@@ -143,7 +143,8 @@
 
         # Save original state for cleanup
         Test-SgPsAssert "Get-SafeguardOAuth2GrantType returns a list" {
-            $grantTypes = Get-SafeguardOAuth2GrantType -Insecure
+            # No grant types are enabled by default, and an empty result reaches the caller as $null.
+            $grantTypes = @(Get-SafeguardOAuth2GrantType -Insecure)
             $Context.SuiteData["OriginalGrantTypes"] = $grantTypes
 
             Register-SgPsTestCleanup -Description "Restore OAuth2 grant types" -Action {
@@ -163,7 +164,8 @@
                 } catch {}
             }
 
-            $grantTypes -is [array]
+            $known = @("AuthorizationCode", "Implicit", "ResourceOwner", "DeviceCode")
+            @($grantTypes | Where-Object { $known -notcontains $_ }).Count -eq 0
         }
 
         # --- Enable-SafeguardOAuth2GrantType ---

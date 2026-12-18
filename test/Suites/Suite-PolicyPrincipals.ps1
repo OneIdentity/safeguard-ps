@@ -36,9 +36,7 @@
             param($Ctx)
             Remove-SafeguardUserGroup -Insecure $Ctx.SuiteData["AssignmentGroupId"] | Out-Null
         }
-        Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($assignmentGroup.Id)/Members/Add" -Body @(
-            @{ Id = $user.Id }, @{ Id = $Context.SuiteData["AssignmentUsers"][0].Id }
-        ) | Out-Null
+        Add-SafeguardUserGroupMember -Insecure $assignmentGroup.Id -UserList $user.Id, $Context.SuiteData["AssignmentUsers"][0].Id | Out-Null
 
         $Context.SuiteData["AssignmentRoles"] = [System.Collections.Generic.List[object]]::new()
         Register-SgPsTestCleanup -Description "Delete assigned-principal test entitlements" -Action {
@@ -91,7 +89,7 @@
             $pagingGroup = New-SafeguardUserGroup -Insecure "${prefix}_PrincipalPage$i"
             $Context.SuiteData["PrincipalPagingGroups"].Add($pagingGroup)
             # Empty groups do not count as available reviewers or approvers
-            Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($pagingGroup.Id)/Members/Add" -Body @(@{ Id = $user.Id }) | Out-Null
+            Add-SafeguardUserGroupMember -Insecure $pagingGroup.Id -UserList $user.Id | Out-Null
         }
         $pagingPrincipals = @($Context.SuiteData["PrincipalPagingGroups"] | ForEach-Object { @{ Id = $_.Id; PrincipalKind = "Group" } })
         $pagingPolicy = Invoke-SafeguardMethod -Insecure Core POST AccessPolicies -Body @{
@@ -135,10 +133,10 @@
             $Context.SuiteData["ExpandGroups"].Add((New-SafeguardUserGroup -Insecure "${prefix}_$suffix"))
         }
         $xg = $Context.SuiteData["ExpandGroups"]
-        Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($xg[0].Id)/Members/Add" -Body @(@{ Id = $x[0].Id }, @{ Id = $x[1].Id }, @{ Id = $x[2].Id }) | Out-Null
-        Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($xg[1].Id)/Members/Add" -Body @(@{ Id = $x[1].Id }, @{ Id = $x[2].Id }, @{ Id = $x[3].Id }) | Out-Null
+        Add-SafeguardUserGroupMember -Insecure $xg[0].Id -UserList $x[0].Id, $x[1].Id, $x[2].Id | Out-Null
+        Add-SafeguardUserGroupMember -Insecure $xg[1].Id -UserList $x[1].Id, $x[2].Id, $x[3].Id | Out-Null
         # Empty groups are rejected as approvers or reviewers, so X5 is removed after the policy is created.
-        Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($xg[2].Id)/Members/Add" -Body @(@{ Id = $x[5].Id }) | Out-Null
+        Add-SafeguardUserGroupMember -Insecure $xg[2].Id -UserList $x[5].Id | Out-Null
 
         # 101 members exceed the 100-item page used to read group members and resolve identities.
         $Context.SuiteData["ExpandBigUsers"] = [System.Collections.Generic.List[object]]::new()
@@ -156,8 +154,7 @@
             param($Ctx)
             Remove-SafeguardUserGroup -Insecure $Ctx.SuiteData["ExpandBigGroupId"] | Out-Null
         }
-        Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($bigGroup.Id)/Members/Add" `
-            -Body @($Context.SuiteData["ExpandBigUsers"] | ForEach-Object { @{ Id = $_.Id } }) | Out-Null
+        Add-SafeguardUserGroupMember -Insecure $bigGroup.Id -UserList @($Context.SuiteData["ExpandBigUsers"] | ForEach-Object { $_.Id }) | Out-Null
 
         $Context.SuiteData["ExpandRoles"] = [System.Collections.Generic.List[object]]::new()
         Register-SgPsTestCleanup -Description "Delete group-expansion test entitlements" -Action {
@@ -193,7 +190,7 @@
             ReviewerProperties = @{ RequiredReviewers = 1 }
             Reviewers = @(@{ Id = $xg[1].Id; PrincipalKind = "Group" }, @{ Id = $x[4].Id; PrincipalKind = "User" }, @{ Id = $xg[2].Id; PrincipalKind = "Group" })
         }))
-        Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($xg[2].Id)/Members/Remove" -Body @(@{ Id = $x[5].Id }) | Out-Null
+        Remove-SafeguardUserGroupMember -Insecure $xg[2].Id -UserList $x[5].Id | Out-Null
 
         $Context.SuiteData["ExpandRoles"].Add((New-SafeguardEntitlement -Insecure "${prefix}_XBigRole" -MemberGroups $Context.SuiteData["ExpandBigGroupId"]))
         $Context.SuiteData["ExpandPolicies"].Add((Invoke-SafeguardMethod -Insecure Core POST AccessPolicies -Body @{
@@ -553,12 +550,12 @@
                 @($m.Count, $q.Count, $r.Count, @($s[1].Approvers | Where-Object Id -eq $x5).Count, @($s[0].Approvers | Where-Object Id -eq $x5).Count) -join ","
             }
             $before = & $hasX5
-            Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($xg[1].Id)/Members/Add" -Body @(@{ Id = $x5 }) | Out-Null
+            Add-SafeguardUserGroupMember -Insecure $xg[1].Id -UserList $x5 | Out-Null
             try {
                 $during = & $hasX5
                 $grant = @(Get-SafeguardAccessPolicyReviewer -Insecure $xPolicy.Id -ResolveGroups | Where-Object Id -eq $x5)[0].Grants
             } finally {
-                Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($xg[1].Id)/Members/Remove" -Body @(@{ Id = $x5 }) | Out-Null
+                Remove-SafeguardUserGroupMember -Insecure $xg[1].Id -UserList $x5 | Out-Null
             }
             $after = & $hasX5
             $before -eq "0,0,0,0,0" -and $during -eq "1,1,1,1,0" -and $after -eq "0,0,0,0,0" -and

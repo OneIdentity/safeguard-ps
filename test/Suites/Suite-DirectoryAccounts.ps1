@@ -2,7 +2,7 @@
     Name        = "Directory Account Wrappers"
     Description = "Tests legacy directory account cmdlets: parent IsDirectory validation, enumeration, and object edits"
     Modules     = @("directories")
-    SetupModules = @("assets", "safeguard-ps")
+    SetupModules = @("assets", "passwordprofiles", "passwordschedules", "safeguard-ps")
     Requires    = @()
     Tags        = @()
 
@@ -21,6 +21,42 @@
         foreach ($n in $names.Values) { Remove-SgPsStaleTestObject -Collection "AssetAccounts" -Name $n }
         Remove-SgPsStaleTestObject -Collection "Assets" -Name $dirAssetName
         Remove-SgPsStaleTestObject -Collection "Assets" -Name $nixAssetName
+
+        # A fresh appliance has only its default profile, so provision a non-default profile to assign.
+        $profileNames = @{
+            Profile = "${prefix}_DirAcctProfile"; Rule = "${prefix}_DirAcctRule"
+            Check = "${prefix}_DirAcctCheck"; Change = "${prefix}_DirAcctChange"
+        }
+        @(Get-SafeguardPasswordProfile -Insecure) | Where-Object { $_.Name -eq $profileNames.Profile } |
+            ForEach-Object { Remove-SafeguardPasswordProfile -Insecure $_.Id | Out-Null }
+        @(Get-SafeguardAccountPasswordRule -Insecure) | Where-Object { $_.Name -eq $profileNames.Rule } |
+            ForEach-Object { Remove-SafeguardAccountPasswordRule -Insecure $_.Id | Out-Null }
+        @(Get-SafeguardPasswordCheckSchedule -Insecure) | Where-Object { $_.Name -eq $profileNames.Check } |
+            ForEach-Object { Remove-SafeguardPasswordCheckSchedule -Insecure $_.Id | Out-Null }
+        @(Get-SafeguardPasswordChangeSchedule -Insecure) | Where-Object { $_.Name -eq $profileNames.Change } |
+            ForEach-Object { Remove-SafeguardPasswordChangeSchedule -Insecure $_.Id | Out-Null }
+
+        $Context.SuiteData["ProfileRuleId"] = (New-SafeguardAccountPasswordRule -Insecure $profileNames.Rule).Id
+        Register-SgPsTestCleanup -Description "Delete password rule $($profileNames.Rule)" -Action {
+            param($Ctx)
+            try { Remove-SafeguardAccountPasswordRule -Insecure $Ctx.SuiteData['ProfileRuleId'] } catch {}
+        }
+        $Context.SuiteData["ProfileCheckId"] = (New-SafeguardPasswordCheckSchedule -Insecure $profileNames.Check).Id
+        Register-SgPsTestCleanup -Description "Delete check schedule $($profileNames.Check)" -Action {
+            param($Ctx)
+            try { Remove-SafeguardPasswordCheckSchedule -Insecure $Ctx.SuiteData['ProfileCheckId'] } catch {}
+        }
+        $Context.SuiteData["ProfileChangeId"] = (New-SafeguardPasswordChangeSchedule -Insecure $profileNames.Change).Id
+        Register-SgPsTestCleanup -Description "Delete change schedule $($profileNames.Change)" -Action {
+            param($Ctx)
+            try { Remove-SafeguardPasswordChangeSchedule -Insecure $Ctx.SuiteData['ProfileChangeId'] } catch {}
+        }
+        $Context.SuiteData["ProfileId"] = (New-SafeguardPasswordProfile -Insecure $profileNames.Profile `
+            -PasswordRuleToSet $profileNames.Rule -CheckScheduleToSet $profileNames.Check -ChangeScheduleToSet $profileNames.Change).Id
+        Register-SgPsTestCleanup -Description "Delete password profile $($profileNames.Profile)" -Action {
+            param($Ctx)
+            try { Remove-SafeguardPasswordProfile -Insecure $Ctx.SuiteData['ProfileId'] } catch {}
+        }
 
         # New-SafeguardAsset cannot create directory assets, so use the generic "Other Directory" platform directly
         $dirAsset = Invoke-SafeguardMethod -Insecure Core POST Assets -Body @{
@@ -202,13 +238,14 @@
         # Edit-SafeguardDirectoryAccount
         # =========================================
         Test-SgPsAssert "Edit-SafeguardDirectoryAccount applies Description and PasswordProfile.Id edits" {
+            $profileId = $Context.SuiteData["ProfileId"]
             $acct = Get-SafeguardDirectoryAccount -Insecure $dirId $Context.SuiteData["Dir1Id"]
             $acct.Description = "Edited description"
-            $acct.PasswordProfile.Id = 1
+            $acct.PasswordProfile.Id = $profileId
             $edited = Edit-SafeguardDirectoryAccount -Insecure -AccountObject $acct
             $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $Context.SuiteData["Dir1Id"]
             $edited.Description -eq "Edited description" -and $readback.Description -eq "Edited description" -and
-                $readback.PasswordProfile.Id -eq 1
+                $readback.PasswordProfile.Id -eq $profileId
         }
         Test-SgPsAssert "Edit-SafeguardDirectoryAccount preserves unrelated properties" {
             $readback = Get-SafeguardAssetAccount -Insecure -AccountToGet $Context.SuiteData["Dir1Id"]

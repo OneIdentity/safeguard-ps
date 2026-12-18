@@ -83,6 +83,116 @@ Describe 'Asset request shape' -ForEach @(@{
             )
         }
         @{
+            Case = 'Edit-SafeguardAsset leaves SSL settings as read when neither SSL parameter is passed'
+            Invoke = { Edit-SafeguardAsset 11 -Description 'Changed' }
+            Requests = @(
+                @{ Route = 'GET Assets/11'; Response = @{
+                       Id = 11; Name = 'host'; Description = 'Old'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 636; UseSslEncryption = $true; VerifySslCertificate = $true }
+                   } }
+                @{ Route = 'PUT Assets/11'; Body = @{
+                       Id = 11; Name = 'host'; Description = 'Changed'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 636; UseSslEncryption = $true; VerifySslCertificate = $true }
+                   } }
+            )
+        }
+        @{
+            Case = 'Edit-SafeguardAsset turns off certificate verification when SSL is explicitly disabled'
+            Invoke = { Edit-SafeguardAsset 11 -UseSslEncryption $false }
+            Requests = @(
+                @{ Route = 'GET Assets/11'; Response = @{
+                       Id = 11; Name = 'host'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 636; UseSslEncryption = $true; VerifySslCertificate = $true }
+                   } }
+                @{ Route = 'PUT Assets/11'; Body = @{
+                       Id = 11; Name = 'host'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 636; UseSslEncryption = $false; VerifySslCertificate = $false }
+                   } }
+            )
+        }
+        @{
+            Case = 'Edit-SafeguardAsset enables SSL without changing certificate verification as read'
+            Invoke = { Edit-SafeguardAsset 11 -UseSslEncryption $true }
+            Requests = @(
+                @{ Route = 'GET Assets/11'; Response = @{
+                       Id = 11; Name = 'host'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 389; UseSslEncryption = $false; VerifySslCertificate = $false }
+                   } }
+                @{ Route = 'PUT Assets/11'; Body = @{
+                       Id = 11; Name = 'host'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 389; UseSslEncryption = $true; VerifySslCertificate = $false }
+                   } }
+            )
+        }
+        @{
+            Case = 'Edit-SafeguardAsset enables SSL and certificate verification when both are passed'
+            Invoke = { Edit-SafeguardAsset 11 -UseSslEncryption $true -VerifyServerSslCertificate $true }
+            Requests = @(
+                @{ Route = 'GET Assets/11'; Response = @{
+                       Id = 11; Name = 'host'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 389; UseSslEncryption = $false; VerifySslCertificate = $false }
+                   } }
+                @{ Route = 'PUT Assets/11'; Body = @{
+                       Id = 11; Name = 'host'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 389; UseSslEncryption = $true; VerifySslCertificate = $true }
+                   } }
+            )
+        }
+        @{
+            Case = 'Edit-SafeguardAsset changes only certificate verification when it is passed alone'
+            Invoke = { Edit-SafeguardAsset 11 -VerifyServerSslCertificate $false }
+            Requests = @(
+                @{ Route = 'GET Assets/11'; Response = @{
+                       Id = 11; Name = 'host'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 636; UseSslEncryption = $true; VerifySslCertificate = $true }
+                   } }
+                @{ Route = 'PUT Assets/11'; Body = @{
+                       Id = 11; Name = 'host'; AssetPartitionId = 7
+                       ConnectionProperties = @{ Port = 636; UseSslEncryption = $true; VerifySslCertificate = $false }
+                   } }
+            )
+        }
+        @{
+            Case = 'Edit-SafeguardAsset sets the access key secret without changing other connection settings'
+            Invoke = { Edit-SafeguardAsset 11 -ServiceAccountSecretKey 'new secret fixture' }
+            Requests = @(
+                @{ Route = 'GET Assets/11'; Response = @{
+                       Id = 11; Name = 'cloud'; AssetPartitionId = 7
+                       ConnectionProperties = @{
+                           ServiceAccountCredentialType = 'AccessKey'; AccessKeyId = 'key id'; SecretKey = $null; HasSecretKey = $true
+                           UseSslEncryption = $true; VerifySslCertificate = $true
+                       }
+                   } }
+                @{ Route = 'PUT Assets/11'; Body = @{
+                       Id = 11; Name = 'cloud'; AssetPartitionId = 7
+                       ConnectionProperties = @{
+                           ServiceAccountCredentialType = 'AccessKey'; AccessKeyId = 'key id'; SecretKey = 'new secret fixture'; HasSecretKey = $true
+                           UseSslEncryption = $true; VerifySslCertificate = $true
+                       }
+                   } }
+            )
+        }
+        @{
+            Case = 'Edit-SafeguardAsset leaves the access key secret as read when it is not passed'
+            Invoke = { Edit-SafeguardAsset 11 -Description 'Changed' }
+            Requests = @(
+                @{ Route = 'GET Assets/11'; Response = @{
+                       Id = 11; Name = 'cloud'; AssetPartitionId = 7; Description = 'Old'
+                       ConnectionProperties = @{
+                           ServiceAccountCredentialType = 'AccessKey'; AccessKeyId = 'key id'; SecretKey = $null; HasSecretKey = $true
+                           UseSslEncryption = $true; VerifySslCertificate = $true
+                       }
+                   } }
+                @{ Route = 'PUT Assets/11'; Body = @{
+                       Id = 11; Name = 'cloud'; AssetPartitionId = 7; Description = 'Changed'
+                       ConnectionProperties = @{
+                           ServiceAccountCredentialType = 'AccessKey'; AccessKeyId = 'key id'; SecretKey = $null; HasSecretKey = $true
+                           UseSslEncryption = $true; VerifySslCertificate = $true
+                       }
+                   } }
+            )
+        }
+        @{
             Case = 'Edit-SafeguardAsset uses the pipeline object directly'
             Invoke = { [pscustomobject]@{ Id = 11; Name = 'host'; AssetPartitionId = 7; Description = 'Changed' } | Edit-SafeguardAsset }
             Requests = @(@{ Route = 'PUT Assets/11'; Body = @{ Id = 11; Name = 'host'; AssetPartitionId = 7; Description = 'Changed' } })
@@ -264,6 +374,38 @@ Describe 'Asset request shape' -ForEach @(@{
             Invoke = {
                 $csv = Join-Path $TestDrive 'keys.csv'
                 @('AssetPartition,AssetToSet,AccountToSet,PrivateKey', '7,11,21,test key fixture') | Set-Content -LiteralPath $csv
+                Push-Location $TestDrive
+                try { Import-SafeguardAssetAccountSshKey $csv } finally { Pop-Location }
+            }
+            Requests = @(
+                $accountScopeCheck
+                @{ Route = 'PUT AssetAccounts/21/SshKey'; Query = @{ keyFormat = 'OpenSsh' }; Body = @{
+                       PrivateKey = 'test key fixture'; Passphrase = ''
+                   } }
+            )
+        }
+        @{
+            Case = 'Import-SafeguardAssetAccountSshKey sends the CSV passphrase verbatim for an encrypted key'
+            Invoke = {
+                $csv = Join-Path $TestDrive 'encrypted-keys.csv'
+                @('AssetPartition,AssetToSet,AccountToSet,PrivateKey,Passphrase', '7,11,21,test key fixture,csv passphrase') |
+                    Set-Content -LiteralPath $csv
+                Push-Location $TestDrive
+                try { Import-SafeguardAssetAccountSshKey $csv } finally { Pop-Location }
+            }
+            Requests = @(
+                $accountScopeCheck
+                @{ Route = 'PUT AssetAccounts/21/SshKey'; Query = @{ keyFormat = 'OpenSsh' }; Body = @{
+                       PrivateKey = 'test key fixture'; Passphrase = 'csv passphrase'
+                   } }
+            )
+        }
+        @{
+            Case = 'Import-SafeguardAssetAccountSshKey keeps the empty passphrase when the passphrase column is blank'
+            Invoke = {
+                $csv = Join-Path $TestDrive 'mixed-keys.csv'
+                @('AssetPartition,AssetToSet,AccountToSet,PrivateKey,Passphrase', '7,11,21,test key fixture,') |
+                    Set-Content -LiteralPath $csv
                 Push-Location $TestDrive
                 try { Import-SafeguardAssetAccountSshKey $csv } finally { Pop-Location }
             }

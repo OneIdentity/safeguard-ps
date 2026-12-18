@@ -42,6 +42,60 @@ Describe 'Directory request shape' -ForEach @(@{
             } })
         }
         @{
+            Case = 'New-SafeguardDirectoryIdentityProvider posts the LDAP server as a domain controller with TLS on by default'
+            Invoke = {
+                New-SafeguardDirectoryIdentityProvider -DisplayName 'Login directory' -NetworkAddress 'ldap.example.test' `
+                    -ServiceAccountDistinguishedName 'cn=bind,dc=example,dc=test' `
+                    -ServiceAccountPassword (ConvertTo-SecureString 'bind fixture' -AsPlainText -Force)
+            }
+            Requests = @(@{ Route = 'POST IdentityProviders'; Body = @{
+                Name = 'Login directory'; TypeReferenceName = 'Ldap'
+                DirectoryProperties = @{
+                    DomainControllers = @(@{ NetworkAddress = 'ldap.example.test' })
+                    ConnectionProperties = @{
+                        UseSslEncryption = $true; VerifySslCertificate = $true
+                        ServiceAccountDistinguishedName = 'cn=bind,dc=example,dc=test'; ServiceAccountPassword = 'bind fixture'
+                    }
+                }
+            } })
+        }
+        @{
+            Case = 'New-SafeguardDirectoryIdentityProvider nests the LDAP port and disabled TLS under directory connection properties'
+            Invoke = {
+                New-SafeguardDirectoryIdentityProvider -DisplayName 'Login directory' -Description 'Testing' -NetworkAddress 'ldap.example.test' `
+                    -Port 389 -NoSslEncryption -ServiceAccountDistinguishedName 'cn=bind,dc=example,dc=test' `
+                    -ServiceAccountPassword (ConvertTo-SecureString 'bind fixture' -AsPlainText -Force)
+            }
+            Requests = @(@{ Route = 'POST IdentityProviders'; Body = @{
+                Name = 'Login directory'; Description = 'Testing'; TypeReferenceName = 'Ldap'
+                DirectoryProperties = @{
+                    DomainControllers = @(@{ NetworkAddress = 'ldap.example.test' })
+                    ConnectionProperties = @{
+                        Port = 389; UseSslEncryption = $false; VerifySslCertificate = $false
+                        ServiceAccountDistinguishedName = 'cn=bind,dc=example,dc=test'; ServiceAccountPassword = 'bind fixture'
+                    }
+                }
+            } })
+        }
+        @{
+            Case = 'New-SafeguardDirectoryIdentityProvider keeps LDAP TLS but skips certificate verification when requested'
+            Invoke = {
+                New-SafeguardDirectoryIdentityProvider -DisplayName 'Login directory' -NetworkAddress 'ldap.example.test' `
+                    -DoNotVerifyServerSslCertificate -ServiceAccountDistinguishedName 'cn=bind,dc=example,dc=test' `
+                    -ServiceAccountPassword (ConvertTo-SecureString 'bind fixture' -AsPlainText -Force)
+            }
+            Requests = @(@{ Route = 'POST IdentityProviders'; Body = @{
+                Name = 'Login directory'; TypeReferenceName = 'Ldap'
+                DirectoryProperties = @{
+                    DomainControllers = @(@{ NetworkAddress = 'ldap.example.test' })
+                    ConnectionProperties = @{
+                        UseSslEncryption = $true; VerifySslCertificate = $false
+                        ServiceAccountDistinguishedName = 'cn=bind,dc=example,dc=test'; ServiceAccountPassword = 'bind fixture'
+                    }
+                }
+            } })
+        }
+        @{
             Case = 'Remove-SafeguardDirectoryIdentityProvider deletes an identity provider rather than an asset'
             Invoke = { Remove-SafeguardDirectoryIdentityProvider 9 }
             Requests = @(@{ Route = 'DELETE IdentityProviders/9' })
@@ -67,6 +121,16 @@ Describe 'Directory request shape' -ForEach @(@{
             Case = 'Sync-SafeguardDirectoryIdentityProvider asks for a full identity sync via query'
             Invoke = { Sync-SafeguardDirectoryIdentityProvider 9 -FullSync }
             Requests = @(@{ Route = 'POST IdentityProviders/9/Synchronize'; Query = @{ fullSync = $true } })
+        }
+        @{
+            Case = 'Sync-SafeguardDirectoryIdentityProvider does not send the unsupported extendedLogging option'
+            Invoke = { Sync-SafeguardDirectoryIdentityProvider 9 -FullSync -ExtendedLogging -WarningAction SilentlyContinue }
+            Requests = @(@{ Route = 'POST IdentityProviders/9/Synchronize'; Query = @{ fullSync = $true } })
+        }
+        @{
+            Case = 'Sync-SafeguardDirectoryIdentityProvider sends no query options by default'
+            Invoke = { Sync-SafeguardDirectoryIdentityProvider 9 }
+            Requests = @(@{ Route = 'POST IdentityProviders/9/Synchronize' })
         }
         @{
             Case = 'Set-SafeguardDirectoryIdentityProviderSchemaMapping changes only user mappings'

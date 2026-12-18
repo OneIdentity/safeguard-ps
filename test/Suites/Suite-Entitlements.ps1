@@ -212,11 +212,11 @@
         Test-SgPsAssert "Entitlement member expansion merges direct and group grants for one user" {
             $id = $Context.SuiteData["EntitlementId"]; $userId = $Context.SuiteData["UserId"]; $groupId = $Context.SuiteData["GroupId"]
             $groupEmpty = @(Invoke-SafeguardMethod -Insecure Core GET "UserGroups/$groupId/Members" -Parameters @{ fields = "Id" } | ForEach-Object { $_ } | Where-Object Id).Count -eq 0
-            Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$groupId/Members/Add" -Body @(@{ Id = $userId }) | Out-Null
+            Add-SafeguardUserGroupMember -Insecure $groupId -UserList $userId | Out-Null
             try {
                 $users = @(Get-SafeguardEntitlementMember -Insecure $id -ResolveGroups)
             } finally {
-                Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$groupId/Members/Remove" -Body @(@{ Id = $userId }) | Out-Null
+                Remove-SafeguardUserGroupMember -Insecure $groupId -UserList $userId | Out-Null
             }
             $grants = @($users[0].Grants)
             $groupEmpty -and $users.Count -eq 1 -and $users[0].Id -eq $userId -and $grants.Count -eq 2 -and

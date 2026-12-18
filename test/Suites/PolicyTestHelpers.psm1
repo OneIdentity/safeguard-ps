@@ -216,7 +216,7 @@ function New-SgPsPolicyCopyFixture {
     $Context.SuiteData["CopyApproversId"] = $approvers.Id
     $emptied = New-SafeguardUserGroup -Insecure $copyEmptied
     $Context.SuiteData["CopyEmptiedId"] = $emptied.Id
-    Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($emptied.Id)/Members/Add" -JsonBody "[{`"Id`":$userId}]" | Out-Null
+    Add-SafeguardUserGroupMember -Insecure $emptied.Id -UserList $userId | Out-Null
 
     # A policy that touches every writable area, including nested approver/reviewer/scope objects.
     $rich = @{
@@ -264,7 +264,7 @@ function New-SgPsPolicyCopyFixture {
         AccessRequestProperties = @{ AccessRequestType = "Password" }; ApproverProperties = @{ RequireApproval = $false }
         ReviewerProperties = @{ RequiredReviewers = 1 }; Reviewers = @(@{ Id = $emptied.Id; PrincipalKind = "Group" })
     }).Id
-    Invoke-SafeguardMethod -Insecure Core POST "UserGroups/$($emptied.Id)/Members/Remove" -JsonBody "[{`"Id`":$userId}]" | Out-Null
+    Remove-SafeguardUserGroupMember -Insecure $emptied.Id -UserList $userId | Out-Null
 }
 
 function Get-SgPsPolicyConfiguration {

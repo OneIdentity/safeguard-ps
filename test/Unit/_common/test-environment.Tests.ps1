@@ -188,5 +188,35 @@ Describe 'Integration test environment' {
             $result.Tests[1].Message | Should -Be 'Configured SPS rule is absent'
             Write-SgPsTestReport -Context $context | Should -Be 1
         }
+
+        It 'Reports the tests of a suite whose Setup failed as not run' {
+            $suitePath = Join-Path $TestDrive 'Suite-SetupFailure.ps1'
+            @'
+@{
+    Name = 'Setup Failure'; Modules = @('sessionapi'); Requires = @()
+    Setup = { param($Context) throw 'Fixture create failed' }
+    Execute = {
+        param($Context)
+        Test-SgPsAssert 'First' { $true }
+        if (Test-SgPsRequires -Context $Context -Capability Sps -TestName 'Second') {
+            Test-SgPsAssertEqual 'Second' 1 1
+        }
+        foreach ($i in 1..3) { Test-SgPsAssert "Looped $i" { $true } }
+    }
+}
+'@ | Set-Content -LiteralPath $suitePath
+            $context = New-SgPsTestContext -Environment (Import-SgPsTestEnvironment -EnvironmentFile $script:File)
+            Invoke-SgPsTestSuite -Context $context -SuiteFile $suitePath
+            $result = $context.SuiteResults[0]
+            $result.NotRun | Should -Be 3
+            $result.Tests.Name | Should -Be @('Suite Setup')
+            $result.Tests.Status | Should -Be @('Fail')
+            Write-SgPsTestReport -Context $context | Should -Be 1
+            $reportPath = Join-Path $TestDrive 'setup-failure.json'
+            Export-SgPsTestReport -Context $context -OutputPath $reportPath
+            $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+            $report.Suites[0].NotRun | Should -Be 3
+            $report.Summary.TotalNotRun | Should -Be 3
+        }
     }
 }

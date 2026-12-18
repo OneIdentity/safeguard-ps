@@ -731,6 +731,7 @@ function Invoke-SgPsTestSuite {
         SetupError   = $null
         ExecuteError = $null
         CleanupError = $null
+        NotRun       = 0
         Tests        = $Context.SuiteData['_TestResults']
         Duration     = [TimeSpan]::Zero
     }
@@ -774,7 +775,8 @@ function Invoke-SgPsTestSuite {
         }
     }
     elseif ($suiteResult.SetupError) {
-        Write-Host "  [Execute] Skipped due to setup failure" -ForegroundColor Yellow
+        $suiteResult.NotRun = Get-SgPsTestCallSiteCount -ScriptBlock $suite.Execute
+        Write-Host "  [Execute] Skipped due to setup failure ($($suiteResult.NotRun) test call sites not run)" -ForegroundColor Yellow
     }
 
     # --- Cleanup (always runs) ---
@@ -808,10 +810,44 @@ function Invoke-SgPsTestSuite {
     $fail = ($suiteResult.Tests | Where-Object Status -eq "Fail").Count
     $skip = ($suiteResult.Tests | Where-Object Status -eq "Skip").Count
     $statusColor = if ($fail -gt 0) { "Red" } elseif ($skip -gt 0) { "Yellow" } else { "Green" }
-    Write-Host "  Result: $pass passed, $fail failed, $skip skipped ($([math]::Round($suiteResult.Duration.TotalSeconds, 1))s)" -ForegroundColor $statusColor
+    $notRunText = if ($suiteResult.NotRun -gt 0) { ", $($suiteResult.NotRun) not run" } else { "" }
+    Write-Host "  Result: $pass passed, $fail failed, $skip skipped$notRunText ($([math]::Round($suiteResult.Duration.TotalSeconds, 1))s)" -ForegroundColor $statusColor
     Write-Host ""
 
     $Context.SuiteResults.Add($suiteResult)
+}
+
+function Get-SgPsTestCallSiteCount {
+    <#
+    .SYNOPSIS
+        Counts the test-recording call sites in a suite's Execute block without running it.
+
+    .DESCRIPTION
+        Used to report how many tests a suite would have recorded when its Setup fails.
+        Each Test-SgPsAssert* or Test-SgPsSkip call site counts once. Test-SgPsRequires is not
+        counted because its named tests are the asserts it guards. Calls inside loops count
+        once, so the result is a lower bound on the tests the suite records.
+
+    .PARAMETER ScriptBlock
+        The suite's Execute script block.
+
+    .EXAMPLE
+        Get-SgPsTestCallSiteCount -ScriptBlock $suite.Execute
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter()]
+        [scriptblock]$ScriptBlock
+    )
+
+    if (-not $ScriptBlock) { return 0 }
+    $commands = $ScriptBlock.Ast.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -match '^Test-SgPs(Assert\w*|Skip)$'
+    }, $true)
+    return @($commands).Count
 }
 
 # ============================================================================
@@ -851,29 +887,32 @@ function Write-SgPsTestReport {
     $totalPass = 0
     $totalFail = 0
     $totalSkip = 0
+    $totalNotRun = 0
 
-    # Suite summary table
-    $headerFmt = "  {0,-36} {1,5} {2,5} {3,5} {4,6}"
-    Write-Host ($headerFmt -f "Suite", "Pass", "Fail", "Skip", "Total") -ForegroundColor White
+    # Suite summary table; NotRun counts test call sites skipped because Setup failed.
+    $headerFmt = "  {0,-36} {1,5} {2,5} {3,5} {4,6} {5,6}"
+    Write-Host ($headerFmt -f "Suite", "Pass", "Fail", "Skip", "NotRun", "Total") -ForegroundColor White
     Write-Host ("-" * 66) -ForegroundColor DarkGray
 
     foreach ($suite in $Context.SuiteResults) {
         $pass = ($suite.Tests | Where-Object Status -eq "Pass").Count
         $fail = ($suite.Tests | Where-Object Status -eq "Fail").Count
         $skip = ($suite.Tests | Where-Object Status -eq "Skip").Count
+        $notRun = [int]$suite.NotRun
         $total = $suite.Tests.Count
 
         $totalPass += $pass
         $totalFail += $fail
         $totalSkip += $skip
+        $totalNotRun += $notRun
 
         $color = if ($fail -gt 0) { "Red" } elseif ($skip -gt 0) { "Yellow" } else { "Green" }
-        Write-Host ($headerFmt -f $suite.Name, $pass, $fail, $skip, $total) -ForegroundColor $color
+        Write-Host ($headerFmt -f $suite.Name, $pass, $fail, $skip, $notRun, $total) -ForegroundColor $color
     }
 
     $grandTotal = $totalPass + $totalFail + $totalSkip
     Write-Host ("-" * 66) -ForegroundColor DarkGray
-    Write-Host ($headerFmt -f "TOTAL", $totalPass, $totalFail, $totalSkip, $grandTotal) -ForegroundColor White
+    Write-Host ($headerFmt -f "TOTAL", $totalPass, $totalFail, $totalSkip, $totalNotRun, $grandTotal) -ForegroundColor White
 
     if ($grandTotal -gt 0) {
         $passRate = [math]::Round(($totalPass / $grandTotal) * 100, 1)
@@ -947,6 +986,7 @@ function Export-SgPsTestReport {
                 Name       = $suite.Name
                 DurationMs = [math]::Round($suite.Duration.TotalMilliseconds)
                 SetupError = $suite.SetupError
+                NotRun     = [int]$suite.NotRun
                 Tests      = foreach ($test in $suite.Tests) {
                     [PSCustomObject]@{
                         Name       = $test.Name
@@ -961,6 +1001,7 @@ function Export-SgPsTestReport {
             TotalPass = ($Context.SuiteResults | ForEach-Object { ($_.Tests | Where-Object Status -eq "Pass").Count } | Measure-Object -Sum).Sum
             TotalFail = ($Context.SuiteResults | ForEach-Object { ($_.Tests | Where-Object Status -eq "Fail").Count } | Measure-Object -Sum).Sum
             TotalSkip = ($Context.SuiteResults | ForEach-Object { ($_.Tests | Where-Object Status -eq "Skip").Count } | Measure-Object -Sum).Sum
+            TotalNotRun = ($Context.SuiteResults | ForEach-Object { [int]$_.NotRun } | Measure-Object -Sum).Sum
         }
     }
 

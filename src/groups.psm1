@@ -794,6 +794,7 @@ function Edit-SafeguardUserGroup
         }
         else
         {
+            # SPP 8.0 rejects members without Name and PrimaryAuthenticationProvider.Id, so send the full user.
             [object[]]$local:Users = $null
             foreach ($local:User in $UserList)
             {

@@ -531,34 +531,33 @@ function New-SafeguardDirectoryIdentityProvider
 
     if ($PSCmdlet.ParameterSetName -eq "Ldap")
     {
+        $local:ConnectionProperties = @{
+            UseSslEncryption = $true;
+            VerifySslCertificate = $true;
+            ServiceAccountDistinguishedName = $ServiceAccountDistinguishedName;
+            ServiceAccountPassword = [System.Net.NetworkCredential]::new("", $ServiceAccountPassword).Password
+        }
+        if ($PSBoundParameters.ContainsKey("Port"))
+        {
+            $local:ConnectionProperties.Port = $Port
+        }
+        if ($NoSslEncryption)
+        {
+            $local:ConnectionProperties.UseSslEncryption = $false
+            $local:ConnectionProperties.VerifySslCertificate = $false
+        }
+        if ($DoNotVerifyServerSslCertificate)
+        {
+            $local:ConnectionProperties.VerifySslCertificate = $false
+        }
+        # The top-level IdentityProvider NetworkAddress is read-only; LDAP servers are given as domain controllers.
         $local:Body = @{
             Name = $DisplayName;
             TypeReferenceName = "Ldap";
             DirectoryProperties = @{
-                ConnectionProperties = @{
-                    UseSslEncryption = $true;
-                    VerifySslCertificate = $true;
-                    ServiceAccountDistinguishedName = $ServiceAccountDistinguishedName;
-                    ServiceAccountPassword = [System.Net.NetworkCredential]::new("", $ServiceAccountPassword).Password
-                }
+                DomainControllers = @(@{ NetworkAddress = $NetworkAddress });
+                ConnectionProperties = $local:ConnectionProperties
             }
-        }
-        if ($PSBoundParameters.ContainsKey("NetworkAddress"))
-        {
-            $local:Body.ConnectionProperties.NetworkAddress = $NetworkAddress
-        }
-        if ($PSBoundParameters.ContainsKey("Port"))
-        {
-            $local:Body.ConnectionProperties.Port = $Port
-        }
-        if ($NoSslEncryption)
-        {
-            $local:Body.ConnectionProperties.UseSslEncryption = $false
-            $local:Body.ConnectionProperties.VerifySslCertificate = $false
-        }
-        if ($DoNotVerifyServerSslCertificate)
-        {
-            $local:Body.ConnectionProperties.VerifySslCertificate = $false
         }
     }
     else
@@ -793,7 +792,8 @@ An integer containing the ID of the directory identity provider to synchronize o
 When this switch is specified, a full synchronization is performed instead of a delta sync.
 
 .PARAMETER ExtendedLogging
-Generate debug task log for the directory synchronization action.
+Not supported for directory identity provider synchronization.  Safeguard ignores this
+setting, so it is not sent and a warning is written instead.
 
 .INPUTS
 None.
@@ -831,7 +831,11 @@ function Sync-SafeguardDirectoryIdentityProvider
     $local:IdpId = (Resolve-SafeguardDirectoryIdentityProviderId -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure $DirectoryToSync)
     $Parameters = @{}
     if ($FullSync) { $Parameters.fullSync = $true }
-    if ($ExtendedLogging) { $Parameters.extendedLogging = $true }
+    if ($ExtendedLogging)
+    {
+        # The IdentityProviders Synchronize action has no extendedLogging option, so the server discards it.
+        Write-Warning "Extended logging is not supported for directory identity provider synchronization and will be ignored."
+    }
     Invoke-SafeguardMethod -AccessToken $AccessToken -Appliance $Appliance -Insecure:$Insecure Core `
         POST "IdentityProviders/$($local:IdpId)/Synchronize" -LongRunningTask -Parameters $Parameters
 }
